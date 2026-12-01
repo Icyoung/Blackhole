@@ -1,0 +1,7 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme. -->
+    <style name="Theme.blackhole_shell" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:colorAccent">#F3F3F3</item>
+        <item name="colorPrimary">#F3F3F3</item>
+    </style>
+</resources>

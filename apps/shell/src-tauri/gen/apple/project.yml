@@ -1,0 +1,181 @@
+name: blackhole-shell
+options:
+  bundleIdPrefix: dev.icyou.blackhole.voyager
+  deploymentTarget:
+    iOS: 13.0
+fileGroups: [../../src]
+configs:
+  debug: debug
+  release: release
+settingGroups:
+  app:
+    base:
+      PRODUCT_NAME: Voyager
+      PRODUCT_BUNDLE_IDENTIFIER: dev.icyou.blackhole.voyager
+      MARKETING_VERSION: 1.0.2
+      CURRENT_PROJECT_VERSION: 7
+targetTemplates:
+  app:
+    type: application
+    sources:
+      - path: Sources
+    scheme:
+      environmentVariables:
+        RUST_BACKTRACE: full
+        RUST_LOG: info
+    settings:
+      groups: [app]
+targets:
+  blackhole-shell_iOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Assets.xcassets
+      # Exclude built static libs: regenerating with xcodegen after a build
+      # otherwise turns the per-configuration libapp.a copies into colliding
+      # resources ("Multiple commands produce …/libapp.a"). They are linked
+      # via LIBRARY_SEARCH_PATHS, never bundled as resources.
+      - path: Externals
+        excludes: ["**/*.a"]
+      - path: blackhole-shell_iOS
+      - path: assets
+        buildPhase: resources
+        type: folder
+      - path: LaunchScreen.storyboard
+    info:
+      path: blackhole-shell_iOS/Info.plist
+      properties:
+        LSRequiresIPhoneOS: true
+        NSSupportsLiveActivities: true
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [blackhole-voyager]
+        NSLocalNetworkUsageDescription: Voyager connects to Horizon hosts on your local network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UILaunchStoryboardName: LaunchScreen
+        UIRequiredDeviceCapabilities: [arm64, metal]
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+    entitlements:
+      path: blackhole-shell_iOS/blackhole-shell_iOS.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+        com.apple.security.application-groups: [group.dev.icyou.blackhole.voyager]
+        keychain-access-groups: [$(AppIdentifierPrefix)dev.icyou.blackhole.voyager]
+    scheme:
+      environmentVariables:
+        RUST_BACKTRACE: full
+        RUST_LOG: info
+    settings:
+      base:
+        ENABLE_BITCODE: false
+        ARCHS: [arm64]
+        VALID_ARCHS: arm64 
+        LIBRARY_SEARCH_PATHS[arch=x86_64]: $(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
+        LIBRARY_SEARCH_PATHS[arch=arm64]: $(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
+        ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: true
+        ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES[sdk=iphonesimulator*]: false
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) /usr/lib/swift @executable_path/Frameworks
+        EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
+      groups: [app]
+    dependencies:
+      - target: VoyagerTunnel
+        embed: true
+      - target: VoyagerActivity
+        embed: true
+      - framework: libapp.a
+        embed: false
+      - sdk: CoreGraphics.framework
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: QuartzCore.framework
+      - sdk: Security.framework
+      - sdk: UIKit.framework
+      - sdk: WebKit.framework
+    preBuildScripts:
+      - script: |
+          node ../../../../../node_modules/@tauri-apps/cli/tauri.js ios xcode-script -v --platform "${PLATFORM_DISPLAY_NAME:?}" --sdk-root "${SDKROOT:?}" --framework-search-paths "${FRAMEWORK_SEARCH_PATHS:?}" --header-search-paths "${HEADER_SEARCH_PATHS:?}" --gcc-preprocessor-definitions "${GCC_PREPROCESSOR_DEFINITIONS:-}" --configuration "${CONFIGURATION:?}" ${FORCE_COLOR} ${ARCHS:?}
+        name: Build Rust Code
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
+          - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+  VoyagerActivity:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - path: ../../../../voyager/native/ios/VoyagerActivityAttributes.swift
+      - path: ../../../../voyager/native/ios/VoyagerActivityWidget.swift
+      - path: ../../icons/horizon-macos/StatusBarIcon.imageset/statusbar_36.png
+        buildPhase: resources
+    info:
+      path: VoyagerActivity/Info.plist
+      properties:
+        CFBundleDisplayName: Voyager
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.icyou.blackhole.voyager.activity
+        APPLICATION_EXTENSION_API_ONLY: true
+        MARKETING_VERSION: 1.0.2
+        CURRENT_PROJECT_VERSION: 7
+        SKIP_INSTALL: true
+  VoyagerTunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../../../../voyager/native/ios/VoyagerTunnel
+        excludes: [Info.plist, VoyagerTunnel.entitlements]
+    info:
+      path: VoyagerTunnel/Info.plist
+      properties:
+        CFBundleDisplayName: VoyagerTunnel
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+    settings:
+      base:
+        ARCHS: [arm64]
+        PRODUCT_NAME: VoyagerTunnel
+        PRODUCT_BUNDLE_IDENTIFIER: dev.icyou.blackhole.voyager.tunnel
+        CODE_SIGN_ENTITLEMENTS: $(SRCROOT)/../../../../voyager/native/ios/VoyagerTunnel/VoyagerTunnel.entitlements
+        APPLICATION_EXTENSION_API_ONLY: true
+        MARKETING_VERSION: 1.0.2
+        CURRENT_PROJECT_VERSION: 7
+        BH_RUST_TARGET[sdk=iphoneos*]: aarch64-apple-ios
+        BH_RUST_TARGET[sdk=iphonesimulator*]: aarch64-apple-ios-sim
+        SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/../../../../voyager/native/ios/VoyagerTunnel/VoyagerTunnel-Bridging-Header.h
+        HEADER_SEARCH_PATHS: $(SRCROOT)/../../../../../packages/tunnel/include
+        OTHER_LDFLAGS: $(inherited) "$(SRCROOT)/../../../../../packages/tunnel/target/tauri-ios/$(BH_RUST_TARGET)/release/libtunnel.a"
+        SKIP_INSTALL: true
+    dependencies:
+      - sdk: NetworkExtension.framework
+      - sdk: Security.framework
+    preBuildScripts:
+      - script: |
+          set -eu
+          if command -v rustup >/dev/null 2>&1; then
+            export PATH="$(dirname "$(rustup which cargo)"):$PATH"
+          fi
+          export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-13.0}"
+          cargo build --locked --release --manifest-path "$SRCROOT/../../../../../packages/tunnel/Cargo.toml" --target-dir "$SRCROOT/../../../../../packages/tunnel/target/tauri-ios" --target "${BH_RUST_TARGET:?}"
+        name: Build Voyager WireGuard
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/../../../../../packages/tunnel/target/tauri-ios/$(BH_RUST_TARGET)/release/libtunnel.a

@@ -2,6 +2,21 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LANDING_DIR="$ROOT_DIR/internal/landing"
+case "${1:-}" in
+  '') ;;
+  --landing)
+    if [[ ! -d "$LANDING_DIR" ]]; then
+      echo "The --landing option requires an internal checkout at $ROOT_DIR/internal" >&2
+      exit 1
+    fi
+    ;;
+  *) echo "Usage: $0 [--landing]" >&2; exit 2 ;;
+esac
+if (($# > 1)); then
+  echo "Usage: $0 [--landing]" >&2
+  exit 2
+fi
 SOURCE_SVG="$ROOT_DIR/assets/brand/app_icon.svg"
 BRAND_MARK_SVG="$ROOT_DIR/assets/brand/brand_mark.svg"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/blackhole-icons.XXXXXX")"
@@ -15,6 +30,7 @@ require_command() {
   fi
 }
 
+require_command node
 require_command rsvg-convert
 require_command magick
 
@@ -45,11 +61,11 @@ render_desktop_png() {
 }
 
 write_landing_brand_mark() {
-  cp "$BRAND_MARK_SVG" "$ROOT_DIR/internal/landing/brand-mark.svg"
+  cp "$BRAND_MARK_SVG" "$LANDING_DIR/brand-mark.svg"
 }
 
 write_landing_macos_svg() {
-  cat >"$ROOT_DIR/internal/landing/app_icon_macos.svg" <<'SVG'
+  cat >"$LANDING_DIR/app_icon_macos.svg" <<'SVG'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Blackhole app icon">
   <defs>
     <clipPath id="upper-half">
@@ -70,54 +86,46 @@ SVG
 }
 
 generate_voyager_ios() {
-  local icon_dir="$ROOT_DIR/voyager/ios/Runner/Assets.xcassets/AppIcon.appiconset"
-
-  render_flat_png "$icon_dir/Icon-App-20x20@1x.png" 20
-  render_flat_png "$icon_dir/Icon-App-20x20@2x.png" 40
-  render_flat_png "$icon_dir/Icon-App-20x20@3x.png" 60
-  render_flat_png "$icon_dir/Icon-App-29x29@1x.png" 29
-  render_flat_png "$icon_dir/Icon-App-29x29@2x.png" 58
-  render_flat_png "$icon_dir/Icon-App-29x29@3x.png" 87
-  render_flat_png "$icon_dir/Icon-App-40x40@1x.png" 40
-  render_flat_png "$icon_dir/Icon-App-40x40@2x.png" 80
-  render_flat_png "$icon_dir/Icon-App-40x40@3x.png" 120
-  render_flat_png "$icon_dir/Icon-App-60x60@2x.png" 120
-  render_flat_png "$icon_dir/Icon-App-60x60@3x.png" 180
-  render_flat_png "$icon_dir/Icon-App-76x76@1x.png" 76
-  render_flat_png "$icon_dir/Icon-App-76x76@2x.png" 152
-  render_flat_png "$icon_dir/Icon-App-83.5x83.5@2x.png" 167
-  render_flat_png "$icon_dir/Icon-App-1024x1024@1x.png" 1024
+  local icon_dir="$ROOT_DIR/apps/shell/src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset"
+  node -e '
+    const catalog = require(process.argv[1]);
+    for (const icon of catalog.images) {
+      if (icon.filename) console.log(icon.filename, parseFloat(icon.size) * parseInt(icon.scale, 10));
+    }
+  ' "$icon_dir/Contents.json" | while read -r file pixels; do
+    render_flat_png "$icon_dir/$file" "$pixels"
+  done
 }
 
 generate_voyager_android() {
-  render_flat_png "$ROOT_DIR/voyager/android/app/src/main/res/mipmap-mdpi/ic_launcher.png" 48
-  render_flat_png "$ROOT_DIR/voyager/android/app/src/main/res/mipmap-hdpi/ic_launcher.png" 72
-  render_flat_png "$ROOT_DIR/voyager/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png" 96
-  render_flat_png "$ROOT_DIR/voyager/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png" 144
-  render_flat_png "$ROOT_DIR/voyager/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" 192
-}
+  local res="$ROOT_DIR/apps/shell/src-tauri/gen/android/app/src/main/res"
+  local density pixels dir center
 
-generate_voyager_macos() {
-  local icon_dir="$ROOT_DIR/voyager/macos/Runner/Assets.xcassets/AppIcon.appiconset"
-
-  render_desktop_png "$icon_dir/app_icon_16.png" 16
-  render_desktop_png "$icon_dir/app_icon_32.png" 32
-  render_desktop_png "$icon_dir/app_icon_64.png" 64
-  render_desktop_png "$icon_dir/app_icon_128.png" 128
-  render_desktop_png "$icon_dir/app_icon_256.png" 256
-  render_desktop_png "$icon_dir/app_icon_512.png" 512
-  render_desktop_png "$icon_dir/app_icon_1024.png" 1024
+  while read -r density pixels; do
+    dir="$res/mipmap-$density"
+    center=$((pixels / 2))
+    render_flat_png "$dir/ic_launcher.png" "$pixels"
+    magick "$dir/ic_launcher.png" -alpha set \
+      \( -size "${pixels}x${pixels}" xc:black -fill white -draw "circle $center,$center $center,0" -alpha off \) \
+      -compose CopyAlpha -composite "$dir/ic_launcher_round.png"
+  done <<'DENSITIES'
+mdpi 48
+hdpi 72
+xhdpi 96
+xxhdpi 144
+xxxhdpi 192
+DENSITIES
 }
 
 generate_horizon_macos_status_bar() {
-  local icon_dir="$ROOT_DIR/horizon/macos/Runner/Assets.xcassets/StatusBarIcon.imageset"
+  local icon_dir="$ROOT_DIR/apps/shell/src-tauri/icons/horizon-macos/StatusBarIcon.imageset"
 
   rsvg-convert --width 18 --height 18 "$BRAND_MARK_SVG" --output "$icon_dir/statusbar_18.png"
   rsvg-convert --width 36 --height 36 "$BRAND_MARK_SVG" --output "$icon_dir/statusbar_36.png"
 }
 
 generate_voyager_windows() {
-  local icon_path="$ROOT_DIR/voyager/windows/runner/resources/app_icon.ico"
+  local icon_path="$ROOT_DIR/apps/shell/src-tauri/icons/voyager.ico"
   local size
   local ico_inputs=()
 
@@ -130,36 +138,18 @@ generate_voyager_windows() {
   magick "${ico_inputs[@]}" "$icon_path"
 }
 
-generate_voyager_linux() {
-  render_desktop_png "$ROOT_DIR/voyager/linux/runner/icons/voyager-64.png" 64
-  render_desktop_png "$ROOT_DIR/voyager/linux/runner/icons/voyager-128.png" 128
-  render_desktop_png "$ROOT_DIR/voyager/linux/runner/icons/voyager-256.png" 256
-  render_desktop_png "$ROOT_DIR/voyager/linux/runner/icons/voyager.png" 512
-}
-
-generate_voyager_web() {
-  render_flat_png "$ROOT_DIR/voyager/web/favicon.png" 16
-  render_flat_png "$ROOT_DIR/voyager/web/icons/Icon-192.png" 192
-  render_flat_png "$ROOT_DIR/voyager/web/icons/Icon-512.png" 512
-  render_flat_png "$ROOT_DIR/voyager/web/icons/Icon-maskable-192.png" 192
-  render_flat_png "$ROOT_DIR/voyager/web/icons/Icon-maskable-512.png" 512
-
-  local ico_16="$TMP_DIR/voyager-web-favicon-16.png"
-  local ico_32="$TMP_DIR/voyager-web-favicon-32.png"
-  local ico_48="$TMP_DIR/voyager-web-favicon-48.png"
-  render_flat_png "$ico_16" 16
-  render_flat_png "$ico_32" 32
-  render_flat_png "$ico_48" 48
-  magick "$ico_16" "$ico_32" "$ico_48" "$ROOT_DIR/voyager/web/favicon.ico"
+generate_desktop_icons() {
+  render_desktop_png "$ROOT_DIR/apps/shell/src-tauri/icons/voyager.png" 256
+  render_desktop_png "$ROOT_DIR/apps/shell/src-tauri/icons/horizon-macos/AppIcon.appiconset/app_icon_256.png" 256
 }
 
 generate_landing() {
-  cp "$SOURCE_SVG" "$ROOT_DIR/internal/landing/app_icon.svg"
-  cp "$SOURCE_SVG" "$ROOT_DIR/internal/landing/favicon.svg"
+  cp "$SOURCE_SVG" "$LANDING_DIR/app_icon.svg"
+  cp "$SOURCE_SVG" "$LANDING_DIR/favicon.svg"
   write_landing_macos_svg
   write_landing_brand_mark
 
-  render_flat_png "$ROOT_DIR/internal/landing/favicon.png" 32
+  render_flat_png "$LANDING_DIR/favicon.png" 32
 
   local ico_16="$TMP_DIR/landing-favicon-16.png"
   local ico_32="$TMP_DIR/landing-favicon-32.png"
@@ -167,16 +157,16 @@ generate_landing() {
   render_flat_png "$ico_16" 16
   render_flat_png "$ico_32" 32
   render_flat_png "$ico_48" 48
-  magick "$ico_16" "$ico_32" "$ico_48" "$ROOT_DIR/internal/landing/favicon.ico"
+  magick "$ico_16" "$ico_32" "$ico_48" "$LANDING_DIR/favicon.ico"
 }
 
 generate_voyager_ios
 generate_voyager_android
-generate_voyager_macos
 generate_horizon_macos_status_bar
 generate_voyager_windows
-generate_voyager_linux
-generate_voyager_web
-generate_landing
+generate_desktop_icons
+if [[ "${1:-}" == --landing ]]; then
+  generate_landing
+fi
 
 echo "Generated app icons from $SOURCE_SVG"

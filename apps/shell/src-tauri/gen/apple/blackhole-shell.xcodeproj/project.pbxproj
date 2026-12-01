@@ -1,0 +1,857 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		C60721B37E8648D6934A86C1 /* statusbar_36.png in Resources */ = {isa = PBXBuildFile; fileRef = 419AF2C813824B71AE544A13 /* statusbar_36.png */; };
+		02A721DBFE29638E30095431 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 93E5666E32413CB661C5B643 /* Security.framework */; };
+		04C8082776F95446F719AD94 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = CB7FCF49FC763C3020AF7A3F /* assets */; };
+		12C302C7DD11576DE85C06A7 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 19DB37D16E483EAE63C4EB62 /* WebKit.framework */; };
+		18638AADA33343BDA2D49991 /* VoyagerActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 130402EAF3A906D022E498D0 /* VoyagerActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		38368FAAF67CDDB0A910708F /* NetworkExtension.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 10014D680554759C36773A48 /* NetworkExtension.framework */; };
+		4A1534A1242A2D80C5A9714D /* TunnelConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CA7F4FDE4484519B764F1DD /* TunnelConfig.swift */; };
+		60288D0A91738CA041A0DB96 /* DirectDatapathCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D33358FDC8C49250ED738A4 /* DirectDatapathCoordinator.swift */; };
+		6BF902EE9AE68E0F36F7EFD5 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BCD5144E5B4744CB16942A2B /* Metal.framework */; };
+		6DDFE39937AD7B4E801BFAD6 /* VoyagerActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8323529C1D3EB4FE4CB648FD /* VoyagerActivityAttributes.swift */; };
+		7466C1EDC3F850DAA6A4D5B4 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC23ECD12F99BD832BFDA686 /* PacketTunnelProvider.swift */; };
+		7C4C37C147C2C1C6B72D42C7 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = 4833DA3C0561624696F31238 /* main.mm */; };
+		8A05AE4735513D0DE9EF280A /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 8B025D180418D81725727088 /* libapp.a */; };
+		8BBDD21CBE20157B8CB8D6A8 /* CoreGraphics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2AFBD63A946353320ED37802 /* CoreGraphics.framework */; };
+		8E4081D94D60FE73232D3903 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 93E5666E32413CB661C5B643 /* Security.framework */; };
+		95E382542029F41D6354FB6C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 467C58DA7C79D06E310998DB /* Assets.xcassets */; };
+		A1BE11B816EC297D91B353F2 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4F7BEF295A0071AE72591DB0 /* UIKit.framework */; };
+		A4AE8B492665DDA1AD97D154 /* TunnelRuntimeCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AF525CA4A737B41B68AD5F1 /* TunnelRuntimeCoordinator.swift */; };
+		B4B23ADC45F45B15C10D8F2E /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B6FCCB64D0C5584292A59DB7 /* Foundation.framework */; };
+		C60B38C9BEA90763E1E81700 /* VoyagerTunnel.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 848B0B87C1BE4DE5485AB374 /* VoyagerTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C8BFBB675F24CDC681D7E5D2 /* VoyagerActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F91072965AF6E0F9312DBCA /* VoyagerActivityWidget.swift */; };
+		CBC73FE3667115BA65E1C155 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 655BBAF81AD9BD263D932CA7 /* MetalKit.framework */; };
+		E670A19F8B0EF24271F87E4F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = F95121DC8F7D9598EFF4FEE9 /* LaunchScreen.storyboard */; };
+		EBDF5D3661098A862145ABB2 /* DirectCandidatePlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98A558CF0D1EAC661D41C705 /* DirectCandidatePlanner.swift */; };
+		FC0A6E51C78FDC770E405A23 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1F74D421003093127CBC2A7E /* QuartzCore.framework */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		4E58AA158FB6DDDA57655B61 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 081B27A2EBE1A861045A0F41 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C08402CBC403BBC5A63BF34D;
+			remoteInfo = VoyagerTunnel;
+		};
+		D66E9E65517B9E118A8D79F4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 081B27A2EBE1A861045A0F41 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4FE550222FDD3048B2F9F98F;
+			remoteInfo = VoyagerActivity;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		72D43B1DD335DC4A1DB9A2CD /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				C60B38C9BEA90763E1E81700 /* VoyagerTunnel.appex in Embed Foundation Extensions */,
+				18638AADA33343BDA2D49991 /* VoyagerActivity.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		419AF2C813824B71AE544A13 /* statusbar_36.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = statusbar_36.png; path = ../../icons/horizon-macos/StatusBarIcon.imageset/statusbar_36.png; sourceTree = "<group>"; };
+		10014D680554759C36773A48 /* NetworkExtension.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = NetworkExtension.framework; path = System/Library/Frameworks/NetworkExtension.framework; sourceTree = SDKROOT; };
+		130402EAF3A906D022E498D0 /* VoyagerActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = VoyagerActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		1455A426A56253A9ED068A07 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
+		19DB37D16E483EAE63C4EB62 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
+		1AFB001537246C1939FED433 /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
+		1D33358FDC8C49250ED738A4 /* DirectDatapathCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectDatapathCoordinator.swift; sourceTree = "<group>"; };
+		1F74D421003093127CBC2A7E /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
+		2AFBD63A946353320ED37802 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
+		2D88547A01448A504A65AABC /* blackhole-shell_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "blackhole-shell_iOS.entitlements"; sourceTree = "<group>"; };
+		3F91072965AF6E0F9312DBCA /* VoyagerActivityWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VoyagerActivityWidget.swift; path = ../../../../voyager/native/ios/VoyagerActivityWidget.swift; sourceTree = "<group>"; };
+		467C58DA7C79D06E310998DB /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		4833DA3C0561624696F31238 /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
+		4F7BEF295A0071AE72591DB0 /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+		568DDAE8A707BFE3015FD3A1 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; name = Info.plist; path = VoyagerActivity/Info.plist; sourceTree = "<group>"; };
+		5A6897D0D2251556AC553B2D /* VoyagerTunnel-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "VoyagerTunnel-Bridging-Header.h"; sourceTree = "<group>"; };
+		5AF525CA4A737B41B68AD5F1 /* TunnelRuntimeCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelRuntimeCoordinator.swift; sourceTree = "<group>"; };
+		655BBAF81AD9BD263D932CA7 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
+		6BDA891ADFBDCD8861EE8E11 /* host.rs */ = {isa = PBXFileReference; path = host.rs; sourceTree = "<group>"; };
+		8323529C1D3EB4FE4CB648FD /* VoyagerActivityAttributes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VoyagerActivityAttributes.swift; path = ../../../../voyager/native/ios/VoyagerActivityAttributes.swift; sourceTree = "<group>"; };
+		848B0B87C1BE4DE5485AB374 /* VoyagerTunnel.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = VoyagerTunnel.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		8B025D180418D81725727088 /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
+		8CA7F4FDE4484519B764F1DD /* TunnelConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelConfig.swift; sourceTree = "<group>"; };
+		8E2E50820FC319DD5E9E3B42 /* lib.rs */ = {isa = PBXFileReference; path = lib.rs; sourceTree = "<group>"; };
+		8F0322A23767842A6EF8CDB2 /* blackhole-shell_iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "blackhole-shell_iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		93E5666E32413CB661C5B643 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		98A558CF0D1EAC661D41C705 /* DirectCandidatePlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectCandidatePlanner.swift; sourceTree = "<group>"; };
+		B33A80A17C8BE39833D3ECB2 /* voyager.rs */ = {isa = PBXFileReference; path = voyager.rs; sourceTree = "<group>"; };
+		B6FCCB64D0C5584292A59DB7 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
+		BC23ECD12F99BD832BFDA686 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
+		BCD5144E5B4744CB16942A2B /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
+		CB7FCF49FC763C3020AF7A3F /* assets */ = {isa = PBXFileReference; lastKnownFileType = folder; path = assets; sourceTree = SOURCE_ROOT; };
+		D4D0201493ADF3CBE78CC275 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		E81090A38F023F808A83CA18 /* vpn.rs */ = {isa = PBXFileReference; path = vpn.rs; sourceTree = "<group>"; };
+		F95121DC8F7D9598EFF4FEE9 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		20B3293A84C73DF3F360D5F7 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B4B23ADC45F45B15C10D8F2E /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4AF333181828007A573FA1B0 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8A05AE4735513D0DE9EF280A /* libapp.a in Frameworks */,
+				8BBDD21CBE20157B8CB8D6A8 /* CoreGraphics.framework in Frameworks */,
+				6BF902EE9AE68E0F36F7EFD5 /* Metal.framework in Frameworks */,
+				CBC73FE3667115BA65E1C155 /* MetalKit.framework in Frameworks */,
+				FC0A6E51C78FDC770E405A23 /* QuartzCore.framework in Frameworks */,
+				02A721DBFE29638E30095431 /* Security.framework in Frameworks */,
+				A1BE11B816EC297D91B353F2 /* UIKit.framework in Frameworks */,
+				12C302C7DD11576DE85C06A7 /* WebKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7E326ABFA694480339DBDAD6 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				38368FAAF67CDDB0A910708F /* NetworkExtension.framework in Frameworks */,
+				8E4081D94D60FE73232D3903 /* Security.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		01757F053B9C39D7C089CC03 /* src */ = {
+			isa = PBXGroup;
+			children = (
+				6BDA891ADFBDCD8861EE8E11 /* host.rs */,
+				8E2E50820FC319DD5E9E3B42 /* lib.rs */,
+				1455A426A56253A9ED068A07 /* main.rs */,
+				B33A80A17C8BE39833D3ECB2 /* voyager.rs */,
+				E81090A38F023F808A83CA18 /* vpn.rs */,
+			);
+			name = src;
+			path = ../../src;
+			sourceTree = "<group>";
+		};
+		105BB8510168CD180BFD18BB /* VoyagerActivity */ = {
+			isa = PBXGroup;
+			children = (
+				8323529C1D3EB4FE4CB648FD /* VoyagerActivityAttributes.swift */,
+				3F91072965AF6E0F9312DBCA /* VoyagerActivityWidget.swift */,
+				419AF2C813824B71AE544A13 /* statusbar_36.png */,
+				568DDAE8A707BFE3015FD3A1 /* Info.plist */,
+			);
+			name = VoyagerActivity;
+			sourceTree = "<group>";
+		};
+		16CA36BBCBAEE3274FB4E17E /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				8F0322A23767842A6EF8CDB2 /* blackhole-shell_iOS.app */,
+				848B0B87C1BE4DE5485AB374 /* VoyagerTunnel.appex */,
+				130402EAF3A906D022E498D0 /* VoyagerActivity.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		52494EB72CEE83DBA1645902 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				F7BCE6B0EE8689CC3293D502 /* blackhole-shell */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		61BBD0CC8950B04DFEE3FBC7 /* blackhole-shell_iOS */ = {
+			isa = PBXGroup;
+			children = (
+				2D88547A01448A504A65AABC /* blackhole-shell_iOS.entitlements */,
+				D4D0201493ADF3CBE78CC275 /* Info.plist */,
+			);
+			path = "blackhole-shell_iOS";
+			sourceTree = "<group>";
+		};
+		7957B1C07919EFE67A5FFD01 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				2AFBD63A946353320ED37802 /* CoreGraphics.framework */,
+				8B025D180418D81725727088 /* libapp.a */,
+				BCD5144E5B4744CB16942A2B /* Metal.framework */,
+				655BBAF81AD9BD263D932CA7 /* MetalKit.framework */,
+				10014D680554759C36773A48 /* NetworkExtension.framework */,
+				1F74D421003093127CBC2A7E /* QuartzCore.framework */,
+				93E5666E32413CB661C5B643 /* Security.framework */,
+				4F7BEF295A0071AE72591DB0 /* UIKit.framework */,
+				19DB37D16E483EAE63C4EB62 /* WebKit.framework */,
+				AC9D4540C639807A3DC3C045 /* iOS */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		A7E7AB87A3E5B92CF5E1D419 = {
+			isa = PBXGroup;
+			children = (
+				CB7FCF49FC763C3020AF7A3F /* assets */,
+				467C58DA7C79D06E310998DB /* Assets.xcassets */,
+				F95121DC8F7D9598EFF4FEE9 /* LaunchScreen.storyboard */,
+				61BBD0CC8950B04DFEE3FBC7 /* blackhole-shell_iOS */,
+				DCC14BE5C090674A870F0C7B /* Externals */,
+				52494EB72CEE83DBA1645902 /* Sources */,
+				01757F053B9C39D7C089CC03 /* src */,
+				F861230FFCC94F844C7E63E0 /* VoyagerTunnel */,
+				7957B1C07919EFE67A5FFD01 /* Frameworks */,
+				16CA36BBCBAEE3274FB4E17E /* Products */,
+				105BB8510168CD180BFD18BB /* VoyagerActivity */,
+			);
+			sourceTree = "<group>";
+		};
+		AC9D4540C639807A3DC3C045 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				B6FCCB64D0C5584292A59DB7 /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		CF5126DD7DE477C8D956E05F /* bindings */ = {
+			isa = PBXGroup;
+			children = (
+				1AFB001537246C1939FED433 /* bindings.h */,
+			);
+			path = bindings;
+			sourceTree = "<group>";
+		};
+		DCC14BE5C090674A870F0C7B /* Externals */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = Externals;
+			sourceTree = "<group>";
+		};
+		F7BCE6B0EE8689CC3293D502 /* blackhole-shell */ = {
+			isa = PBXGroup;
+			children = (
+				4833DA3C0561624696F31238 /* main.mm */,
+				CF5126DD7DE477C8D956E05F /* bindings */,
+			);
+			path = "blackhole-shell";
+			sourceTree = "<group>";
+		};
+		F861230FFCC94F844C7E63E0 /* VoyagerTunnel */ = {
+			isa = PBXGroup;
+			children = (
+				98A558CF0D1EAC661D41C705 /* DirectCandidatePlanner.swift */,
+				1D33358FDC8C49250ED738A4 /* DirectDatapathCoordinator.swift */,
+				BC23ECD12F99BD832BFDA686 /* PacketTunnelProvider.swift */,
+				8CA7F4FDE4484519B764F1DD /* TunnelConfig.swift */,
+				5AF525CA4A737B41B68AD5F1 /* TunnelRuntimeCoordinator.swift */,
+				5A6897D0D2251556AC553B2D /* VoyagerTunnel-Bridging-Header.h */,
+			);
+			name = VoyagerTunnel;
+			path = ../../../../voyager/native/ios/VoyagerTunnel;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		14C7E4575E6EEC19C9350E82 /* blackhole-shell_iOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 8E5DB7D82509407D033003BD /* Build configuration list for PBXNativeTarget "blackhole-shell_iOS" */;
+			buildPhases = (
+				B4D99B998B4E78188AC2DFA5 /* Build Rust Code */,
+				577FFBCB9D392D822D365EC4 /* Sources */,
+				594835E6A190ACD2E297B9C3 /* Resources */,
+				4AF333181828007A573FA1B0 /* Frameworks */,
+				72D43B1DD335DC4A1DB9A2CD /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5C755F16D1C7466646872295 /* PBXTargetDependency */,
+				B47A6AB86788D5FF5A166D4A /* PBXTargetDependency */,
+			);
+			name = "blackhole-shell_iOS";
+			productName = "blackhole-shell_iOS";
+			productReference = 8F0322A23767842A6EF8CDB2 /* blackhole-shell_iOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4FE550222FDD3048B2F9F98F /* VoyagerActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7F525B7B76679BFB7FE35121 /* Build configuration list for PBXNativeTarget "VoyagerActivity" */;
+			buildPhases = (
+				41ED0C41315A8F9F49D0002F /* Sources */,
+				20B3293A84C73DF3F360D5F7 /* Frameworks */,
+				1F5DE1893D60DD3AC6200FE6 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VoyagerActivity;
+			productName = VoyagerActivity;
+			productReference = 130402EAF3A906D022E498D0 /* VoyagerActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		C08402CBC403BBC5A63BF34D /* VoyagerTunnel */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 591ABC7AFEE554AEA1B9393E /* Build configuration list for PBXNativeTarget "VoyagerTunnel" */;
+			buildPhases = (
+				22AEE565801C0619EA362ADB /* Build Voyager WireGuard */,
+				5C663C6FD3B768003F54069E /* Sources */,
+				7E326ABFA694480339DBDAD6 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VoyagerTunnel;
+			productName = VoyagerTunnel;
+			productReference = 848B0B87C1BE4DE5485AB374 /* VoyagerTunnel.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		081B27A2EBE1A861045A0F41 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = E05343C72426D8BE13A56A2E /* Build configuration list for PBXProject "blackhole-shell" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = A7E7AB87A3E5B92CF5E1D419;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 16CA36BBCBAEE3274FB4E17E /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				14C7E4575E6EEC19C9350E82 /* blackhole-shell_iOS */,
+				C08402CBC403BBC5A63BF34D /* VoyagerTunnel */,
+				4FE550222FDD3048B2F9F98F /* VoyagerActivity */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		1F5DE1893D60DD3AC6200FE6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C60721B37E8648D6934A86C1 /* statusbar_36.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		594835E6A190ACD2E297B9C3 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				95E382542029F41D6354FB6C /* Assets.xcassets in Resources */,
+				E670A19F8B0EF24271F87E4F /* LaunchScreen.storyboard in Resources */,
+				04C8082776F95446F719AD94 /* assets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		22AEE565801C0619EA362ADB /* Build Voyager WireGuard */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Voyager WireGuard";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(SRCROOT)/../../../../../packages/tunnel/target/tauri-ios/$(BH_RUST_TARGET)/release/libtunnel.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\nif command -v rustup >/dev/null 2>&1; then\n  export PATH=\"$(dirname \"$(rustup which cargo)\"):$PATH\"\nfi\nexport IPHONEOS_DEPLOYMENT_TARGET=\"${IPHONEOS_DEPLOYMENT_TARGET:-13.0}\"\ncargo build --locked --release --manifest-path \"$SRCROOT/../../../../../packages/tunnel/Cargo.toml\" --target-dir \"$SRCROOT/../../../../../packages/tunnel/target/tauri-ios\" --target \"${BH_RUST_TARGET:?}\"\n";
+		};
+		B4D99B998B4E78188AC2DFA5 /* Build Rust Code */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Rust Code";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a",
+				"$(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "node ../../../../../node_modules/@tauri-apps/cli/tauri.js ios xcode-script -v --platform \"${PLATFORM_DISPLAY_NAME:?}\" --sdk-root \"${SDKROOT:?}\" --framework-search-paths \"${FRAMEWORK_SEARCH_PATHS:?}\" --header-search-paths \"${HEADER_SEARCH_PATHS:?}\" --gcc-preprocessor-definitions \"${GCC_PREPROCESSOR_DEFINITIONS:-}\" --configuration \"${CONFIGURATION:?}\" ${FORCE_COLOR} ${ARCHS:?}\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		41ED0C41315A8F9F49D0002F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6DDFE39937AD7B4E801BFAD6 /* VoyagerActivityAttributes.swift in Sources */,
+				C8BFBB675F24CDC681D7E5D2 /* VoyagerActivityWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		577FFBCB9D392D822D365EC4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7C4C37C147C2C1C6B72D42C7 /* main.mm in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5C663C6FD3B768003F54069E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EBDF5D3661098A862145ABB2 /* DirectCandidatePlanner.swift in Sources */,
+				60288D0A91738CA041A0DB96 /* DirectDatapathCoordinator.swift in Sources */,
+				7466C1EDC3F850DAA6A4D5B4 /* PacketTunnelProvider.swift in Sources */,
+				4A1534A1242A2D80C5A9714D /* TunnelConfig.swift in Sources */,
+				A4AE8B492665DDA1AD97D154 /* TunnelRuntimeCoordinator.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		5C755F16D1C7466646872295 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C08402CBC403BBC5A63BF34D /* VoyagerTunnel */;
+			targetProxy = 4E58AA158FB6DDDA57655B61 /* PBXContainerItemProxy */;
+		};
+		B47A6AB86788D5FF5A166D4A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = VoyagerActivity;
+			target = 4FE550222FDD3048B2F9F98F /* VoyagerActivity */;
+			targetProxy = D66E9E65517B9E118A8D79F4 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0485E41191BED0768B7B81A8 /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ARCHS = arm64;
+				"BH_RUST_TARGET[sdk=iphoneos*]" = "aarch64-apple-ios";
+				"BH_RUST_TARGET[sdk=iphonesimulator*]" = "aarch64-apple-ios-sim";
+				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../../../../voyager/native/ios/VoyagerTunnel/VoyagerTunnel.entitlements";
+				CURRENT_PROJECT_VERSION = 7.12;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../../../../../packages/tunnel/include";
+				INFOPLIST_FILE = VoyagerTunnel/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.2;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"\"$(SRCROOT)/../../../../../packages/tunnel/target/tauri-ios/$(BH_RUST_TARGET)/release/libtunnel.a\"",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager.tunnel;
+				PRODUCT_NAME = VoyagerTunnel;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/../../../../voyager/native/ios/VoyagerTunnel/VoyagerTunnel-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = release;
+		};
+		1F9D285B5BD42FE688D48851 /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CURRENT_PROJECT_VERSION = 7.12;
+				INFOPLIST_FILE = VoyagerActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				MARKETING_VERSION = 1.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager.activity;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = release;
+		};
+		28ACF69BD85257E514FE0935 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				"ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES[sdk=iphonesimulator*]" = NO;
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "blackhole-shell_iOS/blackhole-shell_iOS.entitlements";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 7.12;
+				ENABLE_BITCODE = NO;
+				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\".\"",
+				);
+				INFOPLIST_FILE = "blackhole-shell_iOS/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					/usr/lib/swift,
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[arch=arm64]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION)",
+					"$(SDKROOT)/usr/lib/swift",
+					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME)",
+					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)",
+				);
+				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION)",
+					"$(SDKROOT)/usr/lib/swift",
+					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME)",
+					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)",
+				);
+				MARKETING_VERSION = 1.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager;
+				PRODUCT_NAME = "Voyager";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALID_ARCHS = arm64;
+				DEVELOPMENT_TEAM = "J3N394FG8K";
+			};
+			name = debug;
+		};
+		3240993CA9D673F76C60B2C5 /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				"ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES[sdk=iphonesimulator*]" = NO;
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "blackhole-shell_iOS/blackhole-shell_iOS.entitlements";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 7.12;
+				ENABLE_BITCODE = NO;
+				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\".\"",
+				);
+				INFOPLIST_FILE = "blackhole-shell_iOS/Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					/usr/lib/swift,
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[arch=arm64]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION)",
+					"$(SDKROOT)/usr/lib/swift",
+					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME)",
+					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)",
+				);
+				"LIBRARY_SEARCH_PATHS[arch=x86_64]" = (
+					"$(inherited)",
+					"$(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION)",
+					"$(SDKROOT)/usr/lib/swift",
+					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME)",
+					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)",
+				);
+				MARKETING_VERSION = 1.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager;
+				PRODUCT_NAME = "Voyager";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALID_ARCHS = arm64;
+				DEVELOPMENT_TEAM = "J3N394FG8K";
+			};
+			name = release;
+		};
+		4FA71395F0CEAAC5762139AA /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CURRENT_PROJECT_VERSION = 7.12;
+				INFOPLIST_FILE = VoyagerActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				MARKETING_VERSION = 1.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager.activity;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = debug;
+		};
+		637F349B4185A5371E0B7687 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ARCHS = arm64;
+				"BH_RUST_TARGET[sdk=iphoneos*]" = "aarch64-apple-ios";
+				"BH_RUST_TARGET[sdk=iphonesimulator*]" = "aarch64-apple-ios-sim";
+				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../../../../voyager/native/ios/VoyagerTunnel/VoyagerTunnel.entitlements";
+				CURRENT_PROJECT_VERSION = 7.12;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/../../../../../packages/tunnel/include";
+				INFOPLIST_FILE = VoyagerTunnel/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.2;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"\"$(SRCROOT)/../../../../../packages/tunnel/target/tauri-ios/$(BH_RUST_TARGET)/release/libtunnel.a\"",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager.tunnel;
+				PRODUCT_NAME = VoyagerTunnel;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "$(SRCROOT)/../../../../voyager/native/ios/VoyagerTunnel/VoyagerTunnel-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = debug;
+		};
+		71FB7382F6E1B442120A014B /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CURRENT_PROJECT_VERSION = 7.12;
+				INFOPLIST_FILE = VoyagerActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				MARKETING_VERSION = 1.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager.activity;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = release;
+		};
+		879FAECC3603C09D57B87C56 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CURRENT_PROJECT_VERSION = 7.12;
+				INFOPLIST_FILE = VoyagerActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				MARKETING_VERSION = 1.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager.activity;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = debug;
+		};
+		B5337A242812BE1C1FF3A9D2 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = debug;
+		};
+		DA29B52E94B5C6B91755D5FC /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 13.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		591ABC7AFEE554AEA1B9393E /* Build configuration list for PBXNativeTarget "VoyagerTunnel" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				637F349B4185A5371E0B7687 /* debug */,
+				0485E41191BED0768B7B81A8 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+		7F525B7B76679BFB7FE35121 /* Build configuration list for PBXNativeTarget "VoyagerActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F9D285B5BD42FE688D48851 /* release */,
+				4FA71395F0CEAAC5762139AA /* debug */,
+				879FAECC3603C09D57B87C56 /* debug */,
+				71FB7382F6E1B442120A014B /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		8E5DB7D82509407D033003BD /* Build configuration list for PBXNativeTarget "blackhole-shell_iOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				28ACF69BD85257E514FE0935 /* debug */,
+				3240993CA9D673F76C60B2C5 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+		E05343C72426D8BE13A56A2E /* Build configuration list for PBXProject "blackhole-shell" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B5337A242812BE1C1FF3A9D2 /* debug */,
+				DA29B52E94B5C6B91755D5FC /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 081B27A2EBE1A861045A0F41 /* Project object */;
+}

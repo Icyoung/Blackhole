@@ -7,8 +7,10 @@ That SVG is full-bleed and deliberately has no platform chrome: no rounded corne
 
 Use the transparent brand mark for template icons, menu bar icons, and inline logos.
 
-Regenerate platform icons and landing brand assets with:
+Regenerate the platform icons:
 
 ```bash
 ./scripts/generate_app_icons.sh
 ```
+
+With the private checkout present, use `./scripts/generate_app_icons.sh --landing` to update the official site assets as well.

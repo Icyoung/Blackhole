@@ -1,0 +1,8 @@
+**
+!apps/
+!apps/shell/
+!apps/shell/dist/
+!apps/shell/dist/**
+!apps/voyager/
+!apps/voyager/web/
+!apps/voyager/web/nginx.conf

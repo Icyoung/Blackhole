@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Voyager",
+  "mainBinaryName": "Voyager",
+  "identifier": "dev.icyou.blackhole.voyager",
+  "build": {
+    "frontendDist": "../dist-android",
+    "beforeBuildCommand": "npm --prefix ../.. run build -- --outDir dist-android"
+  },
+  "app": { "windows": [{ "title": "Voyager" }] },
+  "bundle": {
+    "icon": ["icons/voyager.png"],
+    "android": { "minSdkVersion": 24, "versionCode": 20261201 }
+  }
+}

@@ -23,7 +23,7 @@ Related: `docs/architecture.md`, `docs/remove-wg-relay.md`,
 `lanPort` is Horizon's app/LAN port (default **9527**). It is not 9529.
 
 ```
-Voyager Flutter
+Voyager
   ├─ Control WS  ──► Wormhole (WAN) or Horizon LAN :9527
   │                    (signaling + fallback PTY)
   └─ Native WG / TUN
@@ -57,7 +57,7 @@ Voyager Flutter
   **not** add a `lo0` alias for `10.13.37.1` (decisions 2087 / 2115 alias
   clause superseded).
 - macOS Voyager stays **userspace helper**; Network Extension sources under
-  `voyager/macos/VoyagerTunnel/` are research.
+  `apps/voyager/native/macos/VoyagerTunnel/` are research.
 - `BH_ENABLE_NATIVE_VPN` compile default `true` is **not** the user toggle.
   The user toggle is `vpnEnabled`. Default-on for new installs is gated on
   stay-up (not this docs PR).

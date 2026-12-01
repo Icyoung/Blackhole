@@ -60,41 +60,23 @@ daemon out.
 
 ## Bundling vs runtime
 
-**Bundling.** Xcode must copy `horizon-vpn-helper` into
-`Contents/Resources`. Native `ensureVpnHelper` throws if that bundle path
-is missing. That throw is the only “fail closed” on the host path.
+The Tauri build places `horizon-vpn-helper` in `Contents/Resources` and
+includes its LaunchDaemon definition. Horizon registers the helper with
+`SMAppService` when host VPN is enabled. The native integration lives in
+`apps/horizon/native/macos/horizon.m`, and the user setting is `vpnEnabled`.
 
-**Runtime (not an end-to-end hard stop).**
-
-- Flutter `_ensureNativeVpnHelper` is fire-and-forget: it does not block
-  Horizon startup and swallows the native error.
-- If the helper socket is present, `horizon-daemon` uses the privileged
-  utun/NAT/rdr path.
-- If the socket is absent and `--vpn` is set, the daemon falls back to
-  `tun_device::create_tun`. VPN start failure is `warn!` and is non-fatal
-  to the daemon.
-
-Do not read “fail closed” as “Horizon or VPN will not start without the
-helper.” Voyager’s userspace helper fail-closed contract is the stacked
-PR5 product; see `docs/ios-native-vpn.md`.
-
-The macOS app can launch the helper through an administrator prompt
-(`ensureVpnHelper`) when `vpnEnabled` is true. That prompt is the consent
-path; there is no second Flutter helper sheet.
-
-**`SMAppService` is a follow-up**, not a blocker. No launchd install in
-this cut. osascript remains the live start path.
-
-`BH_ENABLE_NATIVE_VPN` (Voyager compile default true) is not this host
-toggle. Horizon's user toggle is `vpnEnabled`.
+- If the helper socket is present, `horizon-daemon` uses the privileged utun,
+  NAT and redirection path.
+- If the socket is absent and `--vpn` is set, the daemon attempts
+  `tun_device::create_tun`. VPN startup failure is logged as a warning and
+  the daemon continues running.
 
 ## Manual test flow
 
 1. Build Horizon for macOS so the helper is bundled into the app:
 
 ```bash
-cd horizon
-flutter build macos
+npm run horizon
 ```
 
 2. Start the helper as root:
@@ -111,8 +93,6 @@ sudo /path/to/Horizon.app/Contents/Resources/horizon-vpn-helper \
 
 ## Limitations of this stage
 
-- Helper install/start is still the administrator prompt (no `SMAppService`
-  yet).
 - `stop_vpn` is still best-effort: stop the bridge thread, tear down NAT/rdr,
   bring the interface down.
 - The helper protocol is local-only and intentionally small; keep a version

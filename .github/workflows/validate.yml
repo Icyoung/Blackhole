@@ -1,0 +1,37 @@
+name: Validate Blackhole
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test and build Rust components
+        run: |
+          cargo test --locked --manifest-path apps/horizon/daemon/Cargo.toml --bin horizon-daemon
+          cargo test --locked --manifest-path services/wormhole/Cargo.toml
+          cargo test --locked --manifest-path packages/tunnel/Cargo.toml --features host-tools
+          cargo build --locked --manifest-path apps/horizon/daemon/Cargo.toml --bin horizon-daemon
+          cargo build --locked --manifest-path services/wormhole/Cargo.toml
+      - name: Test the terminal and local transports
+        run: |
+          npm ci
+          HORIZON_DAEMON_BINARY="$PWD/apps/horizon/daemon/target/debug/horizon-daemon" \
+            WORMHOLE_BINARY="$PWD/services/wormhole/target/debug/wormhole" npm test
+      - name: Build both frontends
+        run: |
+          npm run build
+          npm run build -- --mode horizon --outDir dist-horizon

@@ -45,6 +45,7 @@ The client application for connecting to Horizon hosts from any device.
 - Multi-session support with terminal groups
 - LAN and Wormhole connection modes
 - HHKB-style virtual keyboard for mobile
+- Long-press selection with automatic copy and horizontal session swipes on touch devices
 - Keyboard shortcuts (Ctrl, Alt, Meta)
 
 ### Wormhole (Relay Server)
@@ -61,69 +62,56 @@ A Rust-based relay server that enables connections between Voyager and Horizon w
 - Admin API for session management
 - Docker deployment ready
 
-### blackhole-wg (Vendored VPN Core)
+### Tunnel (WireGuard Library)
 
 Shared Rust crate used by the in-progress VPN/WireGuard transport work.
 
 **Roles:**
-- Host-side WireGuard server logic for `horizon/daemon`
+- Host-side WireGuard server logic for `horizon`
 - C FFI surface consumed by Voyager packet tunnel targets on Apple platforms
 
-Source lives in `blackhole-wg/`. Generated artifacts under `blackhole-wg/target/`
+Source lives in `packages/tunnel/`. Generated artifacts under `packages/tunnel/target/`
 are build output and should not be committed.
+
+## Repository Layout
+
+- `apps/horizon/` contains the desktop host and headless daemon.
+- `apps/voyager/` contains client-specific features, native code and Web packaging.
+- `apps/shell/` builds both products from one Vite and Tauri project.
+- `packages/terminal/` contains the shared UI, workspace, and transport.
+- `packages/tunnel/` contains the WireGuard library and FFI.
+- `services/wormhole/` contains the relay and its self-hosted build.
 
 ## Quick Start
 
-### 1. Run Horizon (Host)
+### 1. Build Horizon (Host)
 
 ```bash
-cd horizon
-flutter run -d macos  # or linux, windows
+npm ci
+npm run horizon
 ```
 
-#### Flutter as shell (external Rust core)
+On macOS, add `-- --installer` to produce a DMG. Closing the Horizon window
+keeps it in the system tray. The tray's Quit action exits the desktop app.
+The daemon keeps running so that terminal sessions remain available.
 
-If you run `horizon-daemon` as a separate process, start the Flutter app with `HORIZON_CORE=1` (or `--external-core`) so it won’t try to bind the host port itself.
-
-In shell mode, the host (Wormhole) settings in the Horizon panel are applied to the daemon; when they change, the app will request the daemon to restart to apply the new config.
-
-#### macOS: close-to-tray
-
-On macOS, clicking the window close button hides Horizon and keeps it running in the menu bar (use the menu bar item to show/quit).
-
-#### Windows/Linux: close-to-tray
-
-On Windows and Linux desktop builds, clicking the window close button hides Horizon and keeps it running in the system tray (right-click the tray icon to show/quit).
-
-#### Tray “Quit” stops the daemon
-
-If `horizon-daemon` is running, choosing **Quit** from the tray/menu-bar menu will also attempt to stop the daemon (via `~/.blackhole/horizon/daemon.pid`).
-
-### 2. Run Voyager (Client)
+### 2. Build Voyager (Client)
 
 ```bash
-cd voyager
-flutter run -d ios     # or macos, android, chrome, linux, windows
+npm run voyager   # Desktop
+npm run web       # Browser development
+npm run android   # Android APK
+npm run ios       # iOS archive and IPA
 ```
 
-#### iOS Native VPN
-
-Voyager's Apple packet-tunnel path is currently iOS-only and opt-in. Enable it
-with:
-
-```bash
-cd voyager
-flutter run -d ios --dart-define=BH_ENABLE_NATIVE_VPN=true
-```
-
-You still need the matching Apple App Group and Network Extension signing
-capabilities for a real-device run. Full setup notes live in
-[`docs/ios-native-vpn.md`](docs/ios-native-vpn.md).
+For iOS devices, provision the app and its packet-tunnel extension with the
+existing App Group and Network Extension capabilities. See
+[platform build and verification notes](docs/tauri-migration.md).
 
 ### 3. Run Wormhole (Relay) - Optional
 
 ```bash
-cd wormhole
+cd services/wormhole
 WORMHOLE_TOKEN=your-secret-token cargo run
 ```
 
@@ -132,8 +120,8 @@ WORMHOLE_TOKEN=your-secret-token cargo run
 For servers without a desktop environment (e.g. Linux without GUI), you can run a headless host that speaks the same LAN WebSocket protocol:
 
 ```bash
-cd horizon/daemon
-cargo run -- --bind 0.0.0.0 --port 9527
+cd apps/horizon/daemon
+cargo run --locked --bin horizon-daemon -- --bind 0.0.0.0 --port 9527
 ```
 
 Notes:

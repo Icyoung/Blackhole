@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Voyager",
+  "mainBinaryName": "Voyager",
+  "identifier": "dev.icyou.blackhole.voyager",
+  "build": {
+    "frontendDist": "../dist-ios",
+    "beforeBuildCommand": "npm --prefix ../.. run build -- --outDir dist-ios"
+  },
+  "app": { "windows": [{ "title": "Voyager", "create": false }] },
+  "bundle": {
+    "icon": ["icons/voyager.png"],
+    "iOS": { "minimumSystemVersion": "13.0", "bundleVersion": "7" }
+  }
+}

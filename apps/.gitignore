@@ -1,0 +1,4 @@
+/shell/dist/
+/shell/dist-*/
+/shell/src-tauri/gen/schemas/
+/shell/src-tauri/binaries/
