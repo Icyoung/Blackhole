@@ -61,6 +61,9 @@ async function sandbox(t) {
   const env = {...process.env, HOME: home, USERPROFILE: home};
   delete env.WORMHOLE_URL;
   delete env.WORMHOLE_TOKEN;
+  delete env.WORMHOLE_ADMIN_TOKEN;
+  delete env.WORMHOLE_MANAGED_KEY;
+  delete env.WORMHOLE_MANAGED_RELAY;
   delete env.BLACKHOLE_DEV;
   delete env.HORIZON_VPN_HELPER_SOCKET;
   t.after(() => rm(home, {recursive: true, force: true}));
@@ -74,8 +77,8 @@ async function endpoint(t, env, port) {
   return {http, ws: 'ws://127.0.0.1:' + port + '/ws', process};
 }
 
-function wire(t, url) {
-  const socket = new WebSocket(url);
+function wire(t, url, protocol) {
+  const socket = new WebSocket(url, protocol);
   const queue = [];
   socket.binaryType = 'arraybuffer';
   socket.onmessage = ({data}) => queue.push(typeof data === 'string' ? JSON.parse(data) : readFrame(data));
@@ -309,4 +312,92 @@ test('local Wormhole gate declines, approves, remembers and forwards a PTY strea
     throw error;
   });
   assert.equal((await (await fetch(http + '/pairing/pending')).json()).pending, null);
+});
+
+test('managed relay registers Horizon, scopes Voyager grants and revokes remembered access', {
+  skip: !binary || !relayBinary,
+}, async t => {
+  const relayPort = await freePort();
+  const relayHttp = 'http://127.0.0.1:' + relayPort;
+  const relay = 'ws://127.0.0.1:' + relayPort + '/ws';
+  const legacy = 'test-legacy-token';
+  const admin = 'test-admin-token';
+  service(t, relayBinary, [], {
+    ...await sandbox(t), PORT: String(relayPort), WORMHOLE_TOKEN: legacy,
+    WORMHOLE_ADMIN_TOKEN: admin, WORMHOLE_MANAGED_KEY: randomBytes(32).toString('hex'),
+  });
+  await retry(async () => (await fetch(relayHttp + '/health')).ok, 'managed relay');
+  assert.equal((await fetch(relayHttp + '/sessions?token=' + legacy)).status, 401);
+  assert.equal((await fetch(relayHttp + '/sessions?token=' + admin)).status, 200);
+
+  const env = {...await sandbox(t), WORMHOLE_URL: relay, WORMHOLE_MANAGED_RELAY: '1'};
+  let endpointInfo = await endpoint(t, env, await freePort());
+  const registration = () => retry(async () => {
+    const status = await (await fetch(endpointInfo.http + '/status')).json();
+    return status.wormhole.connected && status.wormhole.sessionId;
+  }, 'Horizon registration');
+  const code = await registration();
+  assert.match(code, /^BH-/);
+  const claim = wire(t, relay + '?role=horizon&session=' + code, 'blackhole-relay-v1');
+  await once(claim.socket, 'open');
+  claim.command('relay_auth', {credential: 'invalid-host-grant'});
+  const claimResult = await claim.next(msg => msg.type === 'error', 'managed host claim rejection');
+  assert.equal(claimResult.code, 'invalid_relay_credential');
+
+  const url = connectionUrl({mode: 'relay', address: relay, code, deviceType: 'web'});
+  async function dial(credential, presentedKey) {
+    const target = new URL(url);
+    if (presentedKey) target.searchParams.set('device_key', presentedKey);
+    const client = wire(t, target, 'blackhole-relay-v1');
+    await once(client.socket, 'open');
+    client.command('relay_auth', {credential});
+    return client;
+  }
+  async function pending() {
+    return retry(async () => (await (await fetch(endpointInfo.http + '/pairing/pending')).json()).pending, 'Horizon approval request');
+  }
+  async function approve() {
+    const request = await pending();
+    const response = await fetch(endpointInfo.http + '/pairing/approve', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({remember: true, requestId: request.requestId}),
+    });
+    assert(response.ok);
+    return request;
+  }
+  const result = client => client.next(msg => msg.type === 'pairing_result', 'Voyager pairing result');
+
+  const first = await dial();
+  await approve();
+  const initial = await result(first);
+  assert.equal(initial.approved, true);
+  assert(initial.assignedKey);
+  assert(initial.relayCredential);
+  assert.equal((await fetch(relayHttp + '/sessions?token=' + encodeURIComponent(initial.relayCredential))).status, 401);
+  first.command('list');
+  const catalog = await first.next(msg => msg.type === 'session_list', 'authorized terminal list');
+  const [id] = catalog.sessions;
+  await first.snapshot(id, 0);
+  first.socket.send(frame(Frame.stdin, id, encoder.encode("printf 'managed-%s\\n' 'relay'\r")));
+  await first.next(msg => msg.type === Frame.offsetStdout && text.decode(msg.bytes).includes('managed-relay'), 'managed relay PTY output');
+  first.socket.close();
+
+  assert((await fetch(endpointInfo.http + '/shutdown', {method: 'POST'})).ok);
+  await endpointInfo.process;
+  endpointInfo = await endpoint(t, env, await freePort());
+  assert.equal(await registration(), code);
+  const remembered = await dial(initial.relayCredential);
+  assert.equal((await result(remembered)).assignedKey, initial.assignedKey);
+  assert.equal((await (await fetch(endpointInfo.http + '/pairing/pending')).json()).pending, null);
+
+  const impersonation = await dial(undefined, initial.assignedKey);
+  assert.equal((await pending()).deviceKey, null);
+  assert((await fetch(endpointInfo.http + '/pairing/reject', {method: 'POST'})).ok);
+  assert.equal((await result(impersonation)).approved, false);
+
+  assert((await fetch(endpointInfo.http + '/paired-devices/' + initial.assignedKey, {method: 'DELETE'})).ok);
+  assert.equal((await result(remembered)).reason, 'revoked');
+  const revoked = await dial(initial.relayCredential);
+  assert.equal((await approve()).deviceKey, initial.assignedKey);
+  assert.notEqual((await result(revoked)).assignedKey, initial.assignedKey);
 });

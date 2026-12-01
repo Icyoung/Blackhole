@@ -1,4 +1,5 @@
 import './style.css';
+import {isManagedRelay} from '../../../packages/terminal/transport/connection.js';
 
 export function mountHorizonControls({
   $, invoke, connection, desktopMac, settingsWindow, isClientMode, profileAddress, groupId,
@@ -6,6 +7,11 @@ export function mountHorizonControls({
   iconButton, folderName, status, openProfile,
 }) {
   let pairingRequest;
+
+  const updateRelayTokenField = () => {
+    $('host-relay-token-label').hidden = isManagedRelay($('host-relay-address').value.trim());
+  };
+  $('host-relay-address').addEventListener('input', updateRelayTokenField);
 
   function hostSessionId(state) {
     const {connected, sessionId, requestedSession} = state?.wormhole ?? {};
@@ -33,7 +39,7 @@ export function mountHorizonControls({
     $('host-connection-caption').textContent = registered
       ? 'Enter the Session ID in Voyager, then approve the connection in Horizon.'
       : relay?.lastErrorKind === 'unauthorized'
-        ? 'Wormhole rejected the relay token. Use the LAN URL to connect in the meantime.'
+        ? 'Wormhole refused the connection. Use the LAN URL to connect in the meantime.'
         : relay?.lastErrorKind || code
           ? 'Wormhole is offline. Use the LAN URL to connect in the meantime.'
           : 'Enter the LAN URL in Voyager to connect.';
@@ -67,6 +73,7 @@ export function mountHorizonControls({
       $('host-relay').checked = settings.wormholeEnabled;
       $('host-relay-address').value = settings.wormholeBaseUrl;
       $('host-relay-token').value = '';
+      updateRelayTokenField();
       $('host-vpn').checked = settings.vpnEnabled;
       $('vpn-approval').hidden = await invoke('host_vpn_helper', {openSettings: false}).catch(() => null) !== 'requiresApproval';
       const current = await invoke('host_status').catch(() => null);
@@ -92,7 +99,7 @@ export function mountHorizonControls({
       lanPort: Number($('host-port').value),
       wormholeEnabled: $('host-relay').checked,
       wormholeBaseUrl: $('host-relay-address').value.trim(),
-      wormholeToken: $('host-relay-token').value || null,
+      wormholeToken: $('host-relay-token-label').hidden ? null : $('host-relay-token').value || null,
       vpnEnabled: $('host-vpn').checked,
     }});
     $('host-relay-token').value = '';

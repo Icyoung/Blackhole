@@ -45,13 +45,14 @@ fn identity(path: &Path) -> Result<Value, String> {
 pub async fn voyager_load_relay_credentials(
     app: AppHandle,
     relay: String,
+    session: Option<String>,
 ) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || load_relay_credentials(app, &relay))
+    tauri::async_runtime::spawn_blocking(move || load_relay_credentials(app, &relay, session.as_deref()))
         .await
         .map_err(|error| error.to_string())?
 }
 
-fn load_relay_credentials(app: AppHandle, relay: &str) -> Result<Value, String> {
+fn load_relay_credentials(app: AppHandle, relay: &str, session: Option<&str>) -> Result<Value, String> {
     guard(&app)?;
     let origin = relay_origin(relay)?;
     let store = app.state::<Voyager>();
@@ -62,10 +63,15 @@ fn load_relay_credentials(app: AppHandle, relay: &str) -> Result<Value, String> 
         .map_err(|error| error.to_string())?
         .join("tauri-identity.json");
     let data = identity(&path)?;
-    let saved = &data[&origin];
+    let origin = &data[&origin];
+    let saved = match session {
+        Some(session) => &origin["sessions"][session],
+        None => origin,
+    };
     Ok(json!({
         "deviceKey": saved.as_str().or_else(|| saved["deviceKey"].as_str()),
         "token": saved["token"].as_str(),
+        "relayCredential": saved["relayCredential"].as_str(),
         "publicKey": saved["publicKey"].as_str(),
     }))
 }
@@ -76,15 +82,19 @@ pub fn voyager_save_relay_credentials(
     relay: &str,
     device_key: Option<&str>,
     token: Option<&str>,
+    session: Option<&str>,
+    relay_credential: Option<&str>,
 ) -> Result<(), String> {
     guard(&app)?;
     let origin = relay_origin(relay)?;
     if device_key.is_some_and(|key| !valid_device_key(key))
         || token.is_some_and(|token| !valid_token(token))
+        || relay_credential.is_some_and(|token| !valid_token(token))
+        || session.is_some_and(|session| !valid_device_key(session))
     {
         return Err("Invalid relay credentials".into());
     }
-    update_relay_credentials(&app, &origin, device_key, token)
+    update_relay_credentials(&app, &origin, device_key, token, session, relay_credential)
 }
 
 fn valid_device_key(key: &str) -> bool {
@@ -100,6 +110,8 @@ fn update_relay_credentials(
     origin: &str,
     device_key: Option<&str>,
     token: Option<&str>,
+    session: Option<&str>,
+    relay_credential: Option<&str>,
 ) -> Result<(), String> {
     let store = app.state::<Voyager>();
     let _lock = store.0.lock().map_err(|error| error.to_string())?;
@@ -120,18 +132,32 @@ fn update_relay_credentials(
     let map = data
         .as_object_mut()
         .ok_or("Voyager identity store is invalid")?;
-    let saved = map.get(origin).unwrap_or(&Value::Null);
+    let mut current = map.remove(origin).unwrap_or(Value::Null);
+    if session.is_some() && !current.is_object() {
+        current = json!({"deviceKey": current.as_str()});
+    }
+    let saved = match session {
+        Some(session) => &mut current["sessions"][session],
+        None => &mut current,
+    };
     let saved_key = saved.as_str().or_else(|| saved["deviceKey"].as_str());
     let saved_token = saved["token"].as_str();
-    let credentials = json!({
+    let mut credentials = json!({
         "deviceKey": device_key.or(saved_key),
         "token": token.or(saved_token),
         "publicKey": saved["publicKey"].as_str(),
     });
+    if let Some(credential) = relay_credential.or_else(|| saved["relayCredential"].as_str()) {
+        credentials["relayCredential"] = credential.into();
+    }
+    if session.is_none() && !saved["sessions"].is_null() {
+        credentials["sessions"] = saved["sessions"].clone();
+    }
     if &credentials == saved {
         return Ok(());
     }
-    map.insert(origin.to_owned(), credentials);
+    *saved = credentials;
+    map.insert(origin.to_owned(), current);
     let file = tempfile::NamedTempFile::new_in(&dir).map_err(|error| error.to_string())?;
     serde_json::to_writer(file.as_file(), &data).map_err(|error| error.to_string())?;
     file.as_file()

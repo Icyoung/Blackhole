@@ -5,7 +5,7 @@ import {Frame, frame, readFrame, resize} from '../../packages/terminal/transport
 import {TerminalReplay} from '../../packages/terminal/transport/replay.js';
 import {clipboardShortcut, modifiedEnter, passWheelThrough, terminalInputDelta} from '../../packages/terminal/ui/input.js';
 import {shouldPage, terminalCellRange} from '../../packages/terminal/ui/terminal-touch.js';
-import {connectionUrl, TerminalConnection} from '../../packages/terminal/transport/connection.js';
+import {connectionUrl, DEFAULT_RELAY, TerminalConnection} from '../../packages/terminal/transport/connection.js';
 import {pinyinCandidates} from '../../packages/terminal/ui/pinyin.js';
 import {createTerminalWorkspace} from '../../packages/terminal/workspace/sessions.js';
 
@@ -215,6 +215,55 @@ test('Wormhole URL uses the existing protocol and keeps credentials out of saved
   assert.equal(url.searchParams.get('device_name'), '测试');
   assert.throws(() => connectionUrl({mode: 'lan', address: 'ws://test/xyz?token=secret'}));
   assert.throws(() => connectionUrl({mode: 'lan', address: 'https://test'}));
+  const official = connectionUrl({
+    mode: 'relay', address: DEFAULT_RELAY, code: 'BH-EXAMPLE', token: 'legacy-token',
+    deviceKey: 'legacy-key', relayCredential: 'managed-grant', deviceType: 'web',
+  });
+  assert.equal(official.searchParams.get('session'), 'BH-EXAMPLE');
+  assert(!official.searchParams.has('token'));
+  assert(!official.searchParams.has('device_key'));
+  assert(!official.href.includes('managed-grant'));
+});
+
+test('managed Voyager presents and refreshes its grant inside the WebSocket', t => {
+  const previous = globalThis.WebSocket;
+  let socket;
+  class FixtureSocket {
+    static OPEN = 1;
+    sent = [];
+
+    constructor(url, protocol) {
+      this.url = url.href;
+      this.protocol = protocol;
+      socket = this;
+    }
+
+    send(text) { this.sent.push(JSON.parse(text)); }
+    close() {}
+  }
+  globalThis.WebSocket = FixtureSocket;
+  let approved;
+  const connection = new TerminalConnection({
+    receive() {},
+    status() {},
+    disconnected() {},
+    paired: profile => { approved = profile; },
+  });
+  t.after(() => {
+    connection.disconnect();
+    globalThis.WebSocket = previous;
+  });
+  connection.connect({mode: 'relay', address: DEFAULT_RELAY, code: 'BH-EXAMPLE', relayCredential: 'saved-grant'});
+  socket.readyState = FixtureSocket.OPEN;
+  socket.onopen();
+  assert.equal(socket.protocol, 'blackhole-relay-v1');
+  assert(!socket.url.includes('saved-grant'));
+  assert.deepEqual(socket.sent[0], {v: 1, type: 'relay_auth', credential: 'saved-grant'});
+  socket.onmessage({data: JSON.stringify({
+    type: 'pairing_result', approved: true, assignedKey: 'device-key', relayCredential: 'renewed-grant',
+  })});
+  assert.equal(approved.deviceKey, 'device-key');
+  assert.equal(approved.relayCredential, 'renewed-grant');
 });
 
 test('WireGuard promotion requires a verified tunnel peer and falls back to the live relay', async t => {

@@ -1,7 +1,7 @@
 import {mountTerminalPane} from '../../../packages/terminal/ui/terminal-pane.js';
 import '../../../packages/terminal/ui/style.css';
 import {Frame, frame, hex, resize} from '../../../packages/terminal/transport/protocol.js';
-import {TerminalConnection, DEFAULT_RELAY} from '../../../packages/terminal/transport/connection.js';
+import {TerminalConnection, DEFAULT_RELAY, isManagedRelay} from '../../../packages/terminal/transport/connection.js';
 import {mountTerminalTouch} from '../../../packages/terminal/ui/terminal-touch.js';
 import {mountKeyboard} from '../../../packages/terminal/ui/keyboard.js';
 import {mountVoyagerView} from '../../voyager/ui/mount-view.js';
@@ -145,17 +145,18 @@ function updateEmpty() {
   const pending = root.dataset.connection === 'pending';
   const isHost = host && !hostClientMode;
   const profile = currentProfile;
+  const relay = profile ? profile.mode === 'relay' : $('mode').value === 'relay';
   $('empty-title').textContent = isHost
     ? connected ? 'No active sessions' : 'Connecting to Horizon daemon...'
     : connected ? 'No active sessions in this group' : pending ? lastStatus : 'Ready to connect';
   $('empty-subtitle').textContent = isHost
     ? connected ? 'Create a session or press ' + (desktopMac ? '⌘T' : 'Ctrl+T') + ' to open a terminal.' : 'Waiting for local daemon socket to become ready.'
-    : (profile?.mode === 'relay' ? 'Remote via Wormhole · Auto P2P Direct' : 'Direct Local Network (LAN)');
+    : (relay ? 'Remote via Wormhole · Auto P2P Direct' : 'Direct Local Network (LAN)');
   $('empty-subtitle').hidden = !isHost && (connected || pending);
-  const target = profile?.mode === 'relay' ? (profile.code ? 'Session ' + profile.code : 'No Session ID set') : profile?.address;
+  const target = relay ? (profile?.code ? 'Session ' + profile.code : 'No Session ID set') : profile?.address;
   $('empty-target').hidden = isHost || connected || pending;
   $('target-address').textContent = target || defaultLan;
-  setIcon($('empty-target').firstElementChild, profile?.mode === 'relay' ? 'globe' : 'wifi');
+  setIcon($('empty-target').firstElementChild, relay ? 'globe' : 'wifi');
   $('empty-connect').hidden = nativePhone || isHost || connected || pending;
   $('empty-settings').hidden = isHost || connected || pending;
   $('empty-new').hidden = !isHost && !connected;
@@ -185,16 +186,19 @@ const connection = new TerminalConnection({
   },
   paired(profile) {
     if (profile.deviceKey) {
+      const session = isManagedRelay(profile.address) ? profile.code : undefined;
       if (invoke && !host) {
         invoke('voyager_save_relay_credentials', {
           relay: profile.address, deviceKey: profile.deviceKey, token: profile.token || null,
+          session, relayCredential: profile.relayCredential,
         }).catch(() => {});
       } else {
         const origin = new URL(profile.address).origin;
-        writeStore('relay:' + origin, {
-          ...localRelayCredentials(origin),
+        writeStore(relayCredentialsKey(origin, session), {
+          ...localRelayCredentials(origin, session),
           deviceKey: profile.deviceKey,
           ...(profile.token && {token: profile.token}),
+          ...(profile.relayCredential && {relayCredential: profile.relayCredential}),
           ...(profile.publicKey && {publicKey: profile.publicKey}),
         });
       }
@@ -825,6 +829,9 @@ function setConnectionMode() {
   $('address').required = !relay;
   $('relay-address').required = relay;
   $('code').required = relay;
+  const managed = isManagedRelay($('relay-address').value.trim());
+  $('code').placeholder = managed ? 'BH-…' : 'ABC123';
+  $('relay-token-label').hidden = managed;
   $('mode-lan').setAttribute('aria-pressed', String(!relay));
   $('mode-relay').setAttribute('aria-pressed', String(relay));
 }
@@ -892,6 +899,8 @@ for (const dialog of document.querySelectorAll('.drawer, .status-dialog, #grid-o
 $('mode').onchange = setConnectionMode;
 $('address').value = defaultLan;
 $('relay-address').value = DEFAULT_RELAY;
+$('relay-address').addEventListener('input', setConnectionMode);
+setConnectionMode();
 for (const mode of ['lan', 'relay']) $('mode-' + mode).onclick = () => {
   $('mode').value = mode;
   setConnectionMode();
@@ -947,29 +956,23 @@ $('connect').onsubmit = async event => {
     mode,
     address: $(mode === 'relay' ? 'relay-address' : 'address').value.trim(),
     code: $('code').value.trim(),
-    token: $('token').value,
     deviceName: $('device-name').value.trim(),
     deviceType: deviceType(),
   };
   try {
     if (profile.mode === 'relay') {
-      const origin = new URL(profile.address).origin;
-      if (invoke && !host) {
-        const credentials = await invoke('voyager_load_relay_credentials', {relay: profile.address});
-        profile.deviceKey = credentials.deviceKey;
-        profile.publicKey = credentials.publicKey;
-        profile.token ||= credentials.token;
-      } else {
-        const credentials = localRelayCredentials(origin);
-        profile.deviceKey = credentials?.deviceKey;
-        profile.publicKey = credentials?.publicKey;
-        profile.token ||= credentials?.token;
-      }
+      const managed = isManagedRelay(profile.address);
+      if (managed) profile.code = profile.code.toUpperCase();
+      const credentials = await loadRelayCredentials(profile);
+      profile.deviceKey = credentials.deviceKey;
+      profile.publicKey = credentials.publicKey;
+      if (managed) profile.relayCredential = credentials.relayCredential;
+      else profile.token = $('token').value || credentials.token;
     }
     if (settingsWindow) await notifySettings({type: 'connect', profile});
     else openProfile(profile);
     if (nativePhone) writeStore('connection-paused', false);
-    const {token, deviceKey, publicKey, ...saved} = profile;
+    const {token, deviceKey, publicKey, relayCredential, ...saved} = profile;
     writeStore('profile', saved);
     await closeSettings();
     $('connection-error').textContent = '';
@@ -1607,10 +1610,10 @@ function handleSettings({payload}) {
 function setProfileFields(profile) {
   if (!profile) return;
   $('mode').value = profile.mode;
-  setConnectionMode();
   if (profile.address) $(profile.mode === 'relay' ? 'relay-address' : 'address').value = profile.address;
   $('code').value = profile.code || '';
   $('device-name').value = profile.deviceName || 'Voyager';
+  setConnectionMode();
 }
 
 async function start() {
@@ -1677,15 +1680,13 @@ async function start() {
       if (!saved.address || (nativePhone && readStore('connection-paused'))) return;
       if (saved.mode === 'lan') openProfile(saved);
       else {
-        if (hostClientMode && saved.code) {
+        const managed = isManagedRelay(saved.address);
+        if (hostClientMode && saved.code && !managed) {
           openProfile({...saved, deviceKey: localRelayCredentials(new URL(saved.address).origin).deviceKey});
           return;
         }
-        const origin = new URL(saved.address).origin;
-        const credentials = invoke
-          ? await invoke('voyager_load_relay_credentials', {relay: saved.address})
-          : localRelayCredentials(origin);
-        if (saved.code && credentials?.deviceKey) {
+        const credentials = await loadRelayCredentials(saved);
+        if (saved.code && (managed ? credentials.relayCredential : credentials.deviceKey)) {
           openProfile({...saved, ...credentials, deviceType: saved.deviceType ?? deviceType()});
         }
       }
@@ -1700,9 +1701,20 @@ function deviceType() {
   return 'desktop';
 }
 
-function localRelayCredentials(origin) {
-  const saved = readStore('relay:' + origin);
+function relayCredentialsKey(origin, session) {
+  return session ? 'relay-session:' + origin + ':' + session : 'relay:' + origin;
+}
+
+function localRelayCredentials(origin, session) {
+  const saved = readStore(relayCredentialsKey(origin, session));
+  if (session) return saved ?? {};
   return {deviceKey: readStore('device:' + origin), ...saved};
+}
+
+async function loadRelayCredentials(profile) {
+  const session = isManagedRelay(profile.address) ? profile.code : undefined;
+  if (invoke && !host) return invoke('voyager_load_relay_credentials', {relay: profile.address, session});
+  return localRelayCredentials(new URL(profile.address).origin, session);
 }
 
 start().catch(() => status('Unable to start the application'));

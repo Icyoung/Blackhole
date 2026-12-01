@@ -481,7 +481,7 @@
 				"BH_RUST_TARGET[sdk=iphoneos*]" = "aarch64-apple-ios";
 				"BH_RUST_TARGET[sdk=iphonesimulator*]" = "aarch64-apple-ios-sim";
 				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../../../../voyager/native/ios/VoyagerTunnel/VoyagerTunnel.entitlements";
-				CURRENT_PROJECT_VERSION = 7.12;
+				CURRENT_PROJECT_VERSION = 13;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../../../../../packages/tunnel/include";
 				INFOPLIST_FILE = VoyagerTunnel/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -489,7 +489,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.0.4;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"\"$(SRCROOT)/../../../../../packages/tunnel/target/tauri-ios/$(BH_RUST_TARGET)/release/libtunnel.a\"",
@@ -508,10 +508,10 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_OBJC_WEAK = NO;
-				CURRENT_PROJECT_VERSION = 7.12;
+				CURRENT_PROJECT_VERSION = 13;
 				INFOPLIST_FILE = VoyagerActivity/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.0.4;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager.activity;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -529,7 +529,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "blackhole-shell_iOS/blackhole-shell_iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 7.12;
+				CURRENT_PROJECT_VERSION = 13;
 				ENABLE_BITCODE = NO;
 				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -556,7 +556,7 @@
 					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME)",
 					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)",
 				);
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.0.4;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager;
 				PRODUCT_NAME = "Voyager";
 				SDKROOT = iphoneos;
@@ -575,7 +575,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "blackhole-shell_iOS/blackhole-shell_iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 7.12;
+				CURRENT_PROJECT_VERSION = 13;
 				ENABLE_BITCODE = NO;
 				"EXCLUDED_ARCHS[sdk=iphoneos*]" = x86_64;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -602,7 +602,7 @@
 					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME)",
 					"$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)",
 				);
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.0.4;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager;
 				PRODUCT_NAME = "Voyager";
 				SDKROOT = iphoneos;
@@ -617,10 +617,10 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_OBJC_WEAK = NO;
-				CURRENT_PROJECT_VERSION = 7.12;
+				CURRENT_PROJECT_VERSION = 13;
 				INFOPLIST_FILE = VoyagerActivity/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.0.4;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager.activity;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -636,7 +636,7 @@
 				"BH_RUST_TARGET[sdk=iphoneos*]" = "aarch64-apple-ios";
 				"BH_RUST_TARGET[sdk=iphonesimulator*]" = "aarch64-apple-ios-sim";
 				CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/../../../../voyager/native/ios/VoyagerTunnel/VoyagerTunnel.entitlements";
-				CURRENT_PROJECT_VERSION = 7.12;
+				CURRENT_PROJECT_VERSION = 13;
 				HEADER_SEARCH_PATHS = "$(SRCROOT)/../../../../../packages/tunnel/include";
 				INFOPLIST_FILE = VoyagerTunnel/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -644,7 +644,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.0.4;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"\"$(SRCROOT)/../../../../../packages/tunnel/target/tauri-ios/$(BH_RUST_TARGET)/release/libtunnel.a\"",
@@ -663,10 +663,10 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_OBJC_WEAK = NO;
-				CURRENT_PROJECT_VERSION = 7.12;
+				CURRENT_PROJECT_VERSION = 13;
 				INFOPLIST_FILE = VoyagerActivity/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.0.4;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager.activity;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -680,10 +680,10 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CLANG_ENABLE_OBJC_WEAK = NO;
-				CURRENT_PROJECT_VERSION = 7.12;
+				CURRENT_PROJECT_VERSION = 13;
 				INFOPLIST_FILE = VoyagerActivity/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.0.4;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.icyou.blackhole.voyager.activity;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;

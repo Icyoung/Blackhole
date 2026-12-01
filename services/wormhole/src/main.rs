@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Path, Query, State};
@@ -18,6 +19,9 @@ use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, Mutex};
 use tracing::{info, warn};
 
+mod relay_auth;
+use relay_auth::{Grants, PROTOCOL as MANAGED_PROTOCOL, SESSION_PREFIX as MANAGED_PREFIX};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
     Horizon,
@@ -28,7 +32,6 @@ enum Role {
 struct Session {
     horizon: Option<mpsc::UnboundedSender<Message>>,
     voyagers: Vec<VoyagerInfo>,
-    custom_session: bool,
     /// Horizon's WireGuard public key (base64).
     wg_public_key: Option<String>,
     /// Horizon's WireGuard UDP listen port.
@@ -52,7 +55,6 @@ impl Session {
         Self {
             horizon: None,
             voyagers: Vec::new(),
-            custom_session: false,
             wg_public_key: None,
             wg_udp_port: None,
             horizon_observed_addr: None,
@@ -73,6 +75,8 @@ impl Session {
 struct AppState {
     sessions: Arc<Mutex<HashMap<String, Session>>>,
     token: Option<String>,
+    admin_token: Option<String>,
+    grants: Option<Grants>,
 }
 
 fn is_usable_netcheck_port(port: u16) -> bool {
@@ -238,6 +242,7 @@ enum PairingState {
 #[derive(Debug)]
 struct VoyagerInfo {
     tx: mpsc::UnboundedSender<Message>,
+    pairing_id: Option<String>,
     device_key: Option<String>,
     device_name: Option<String>,
     device_type: Option<String>,
@@ -257,16 +262,16 @@ struct DirectCandidate {
     source: String,
 }
 
-fn generate_session_id(existing: &HashMap<String, Session>) -> String {
+fn generate_session_id(existing: &HashMap<String, Session>, managed: bool) -> String {
     const CHARSET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let mut rng = rand::thread_rng();
     loop {
-        let id: String = (0..6)
-            .map(|_| {
+        let (prefix, length) = if managed { (MANAGED_PREFIX, 12) } else { ("", 6) };
+        let mut id = prefix.to_owned();
+        id.extend((0..length).map(|_| {
                 let idx = rng.gen_range(0..CHARSET.len());
                 CHARSET[idx] as char
-            })
-            .collect();
+            }));
         if !existing.contains_key(&id) {
             return id;
         }
@@ -297,14 +302,23 @@ async fn main() {
     let token = std::env::var("WORMHOLE_TOKEN")
         .ok()
         .filter(|v| !v.is_empty());
-    if token.is_some() {
-        info!("wormhole token auth enabled");
-    } else {
-        warn!("wormhole token auth disabled");
+    let admin_token = std::env::var("WORMHOLE_ADMIN_TOKEN").ok().filter(|v| !v.is_empty());
+    let managed_key = std::env::var("WORMHOLE_MANAGED_KEY").ok().filter(|v| !v.is_empty());
+    if let Some(key) = &managed_key {
+        if key.len() < 32 || token.as_ref() == Some(key) || admin_token.as_ref() == Some(key)
+            || (token.is_some() && token == admin_token)
+        {
+            panic!("Managed Wormhole requires a distinct signing key of at least 32 bytes and separate legacy and admin tokens");
+        }
+        info!("Wormhole managed relay access enabled");
+    } else if token.is_none() {
+        warn!("Wormhole legacy token auth disabled");
     }
     let state = AppState {
         sessions: Arc::new(Mutex::new(HashMap::new())),
         token,
+        admin_token,
+        grants: managed_key.as_deref().map(Grants::new),
     };
 
     let app = Router::new()
@@ -418,13 +432,21 @@ async fn ws_handler(
         return (axum::http::StatusCode::BAD_REQUEST, "missing session").into_response();
     }
 
-    if let Some(required) = state.token.as_deref() {
-        match params.token.as_deref() {
-            Some(token) if token == required => {}
-            _ => {
-                return (axum::http::StatusCode::UNAUTHORIZED, "invalid token").into_response();
-            }
+    let managed = headers
+        .get_all(axum::http::header::SEC_WEBSOCKET_PROTOCOL)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|protocol| protocol.trim() == MANAGED_PROTOCOL);
+    if managed {
+        if state.grants.is_none() || session.as_deref().is_some_and(|id| !id.starts_with(MANAGED_PREFIX)) {
+            return (axum::http::StatusCode::UNAUTHORIZED, "managed session unavailable").into_response();
         }
+    } else if session.as_deref().is_some_and(|id| id.starts_with(MANAGED_PREFIX))
+        || state.token.as_deref().is_some_and(|required| params.token.as_deref() != Some(required))
+        || (state.grants.is_some() && state.token.is_none())
+    {
+        return (axum::http::StatusCode::UNAUTHORIZED, "invalid token").into_response();
     }
 
     let device_key = params.device_key.clone();
@@ -433,11 +455,13 @@ async fn ws_handler(
     let public_key = params.public_key.clone();
     let transport_id = params.transport_id.clone();
     let path_id = params.path_id.clone();
+    let ws = if managed { ws.protocols([MANAGED_PROTOCOL]) } else { ws };
     ws.on_upgrade(move |socket| {
         handle_socket(
             state,
             role,
             session,
+            managed,
             device_key,
             device_name,
             device_type,
@@ -745,8 +769,9 @@ async fn close_session(
 async fn handle_socket(
     state: AppState,
     role: Role,
-    session_param: Option<String>,
-    device_key: Option<String>,
+    mut session_param: Option<String>,
+    managed: bool,
+    mut device_key: Option<String>,
     device_name: Option<String>,
     device_type: Option<String>,
     public_key: Option<String>,
@@ -757,56 +782,62 @@ async fn handle_socket(
 ) {
     let (mut sender, mut receiver) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+    let pairing_id = if managed && role == Role::Voyager {
+        Some(format!("{:032x}", rand::random::<u128>()))
+    } else {
+        None
+    };
+    if managed {
+        let Ok(Some(Ok(Message::Text(text)))) = tokio::time::timeout(Duration::from_secs(5), receiver.next()).await else {
+            return;
+        };
+        if text.len() > 2048 {
+            return;
+        }
+        let Ok(hello) = serde_json::from_str::<Value>(&text) else { return };
+        if hello["type"] != "relay_auth" {
+            return;
+        }
+        let credential = hello["credential"].as_str().filter(|value| !value.is_empty());
+        let grants = state.grants.as_ref().expect("managed socket requires grants");
+        match role {
+            Role::Horizon => {
+                session_param = match credential {
+                    Some(secret) => match grants.host_session(secret) {
+                        Some(id) if id.starts_with(MANAGED_PREFIX) => Some(id.to_owned()),
+                        _ => {
+                            let error = serde_json::json!({"v": 1, "type": "error", "code": "invalid_relay_credential"});
+                            let _ = sender.send(Message::Text(error.to_string())).await;
+                            return;
+                        }
+                    },
+                    None => None,
+                };
+            }
+            Role::Voyager => {
+                let id = session_param.as_deref().expect("Voyager session was validated");
+                device_key = credential.and_then(|secret| grants.voyager_device(secret, id)).map(str::to_owned);
+            }
+        }
+    }
 
     // Determine session ID: use provided one or generate for Horizon
     let (session_id, custom_session, session_in_use) = {
         let mut sessions = state.sessions.lock().await;
-        let (id, is_custom) = match (&role, &session_param) {
-            (Role::Horizon, None) => (generate_session_id(&sessions), false),
-            (Role::Horizon, Some(s)) => {
-                // Custom session ID provided by Horizon
-                // Check if already in use by another Horizon
-                if let Some(existing) = sessions.get(s) {
-                    if existing.horizon.is_some() {
-                        // Session is in use, will send error
-                        (s.clone(), true)
-                    } else {
-                        (s.clone(), true)
-                    }
-                } else {
-                    (s.clone(), true)
-                }
-            }
-            (Role::Voyager, Some(s)) => (s.clone(), false),
-            (Role::Voyager, None) => unreachable!(), // Already validated in ws_handler
-        };
-
-        // Check if custom session is already in use by another Horizon
-        let in_use = if role == Role::Horizon && is_custom {
-            if let Some(existing) = sessions.get(&id) {
-                existing.horizon.is_some()
-            } else {
-                false
-            }
-        } else {
-            false
-        };
+        let id = session_param.clone().unwrap_or_else(|| generate_session_id(&sessions, managed));
+        let is_custom = !managed && role == Role::Horizon && session_param.is_some();
+        let in_use = role == Role::Horizon && sessions.get(&id).is_some_and(|existing| existing.horizon.is_some());
 
         if !in_use {
             let session = sessions.entry(id.clone()).or_insert_with(Session::new);
-            if is_custom {
-                session.custom_session = true;
-            }
             match role {
                 Role::Horizon => {
-                    if session.horizon.is_some() {
-                        warn!(session_id = %id, "horizon replaced existing connection");
-                    }
                     session.horizon = Some(tx.clone());
                 }
                 Role::Voyager => {
                     let voyager_info = VoyagerInfo {
                         tx: tx.clone(),
+                        pairing_id: pairing_id.clone(),
                         device_key: device_key.clone(),
                         device_name: device_name.clone(),
                         device_type: device_type.clone(),
@@ -864,13 +895,17 @@ async fn handle_socket(
                 .map(|s| s.voyagers.len())
                 .unwrap_or(0)
         };
-        let assign_msg = serde_json::json!({
+        let mut assign_msg = serde_json::json!({
             "v": 1,
             "type": "session_assigned",
             "sessionId": session_id,
             "custom": custom_session,
             "voyagerCount": voyager_count
         });
+        if managed && session_param.is_none() {
+            let grants = state.grants.as_ref().expect("managed socket requires grants");
+            assign_msg["relayCredential"] = grants.issue_host(&session_id).into();
+        }
         if sender
             .send(Message::Text(assign_msg.to_string()))
             .await
@@ -887,6 +922,7 @@ async fn handle_socket(
         let connect_msg = serde_json::json!({
             "v": 1,
             "type": "voyager_connect",
+            "pairingId": pairing_id,
             "deviceKey": device_key,
             "deviceName": device_name.clone().unwrap_or_else(|| "Unknown Device".to_string()),
             "deviceType": device_type,
@@ -947,7 +983,7 @@ async fn route_message(
     state: AppState,
     role: Role,
     session_id: &str,
-    msg: Message,
+    mut msg: Message,
     origin: Option<mpsc::UnboundedSender<Message>>,
     remote_addr: SocketAddr,
 ) {
@@ -978,8 +1014,29 @@ async fn route_message(
         return;
     }
 
-    if matches!(msg, Message::Pong(_)) {
-        return;
+    if session_id.starts_with(MANAGED_PREFIX) {
+        let Some(origin) = origin.as_ref() else { return };
+        let sessions = state.sessions.lock().await;
+        let Some(session) = sessions.get(session_id) else { return };
+        match role {
+            Role::Horizon => {
+                if !session.horizon.as_ref().is_some_and(|host| host.same_channel(origin)) {
+                    return;
+                }
+            }
+            Role::Voyager => {
+                let device = session.voyagers.iter().find(|voyager| {
+                    voyager.tx.same_channel(origin) && voyager.pairing_state == PairingState::Approved
+                }).and_then(|voyager| voyager.device_key.as_deref());
+                let Some(device) = device else { return };
+                if let Message::Text(text) = &msg {
+                    if let Ok(Value::Object(mut fields)) = serde_json::from_str(text) {
+                        fields.insert("deviceKey".into(), device.into());
+                        msg = Message::Text(Value::Object(fields).to_string());
+                    }
+                }
+            }
+        }
     }
 
     if role == Role::Voyager {
@@ -994,7 +1051,26 @@ async fn route_message(
                 if let Some(msg_type) = value.get("type").and_then(|v| v.as_str()) {
                     match msg_type {
                         "pairing_response" => {
-                            handle_pairing_response(state.clone(), session_id, &value).await;
+                            handle_pairing_response(&state, session_id, origin.as_ref(), &value).await;
+                            return;
+                        }
+                        "revoke_voyager" => {
+                            if !session_id.starts_with(MANAGED_PREFIX) {
+                                return;
+                            }
+                            let mut sessions = state.sessions.lock().await;
+                            if let (Some(session), Some(key)) = (
+                                sessions.get_mut(session_id), value["deviceKey"].as_str(),
+                            ) {
+                                for voyager in &mut session.voyagers {
+                                    if voyager.device_key.as_deref() == Some(key) {
+                                        voyager.pairing_state = PairingState::Rejected;
+                                        let notice = serde_json::json!({"v": 1, "type": "pairing_result", "approved": false, "reason": "revoked"});
+                                        let _ = voyager.tx.send(Message::Text(notice.to_string()));
+                                        let _ = voyager.tx.send(Message::Close(None));
+                                    }
+                                }
+                            }
                             return;
                         }
                         "endpoint_register" => {
@@ -1119,7 +1195,12 @@ async fn route_message(
     }
 }
 
-async fn handle_pairing_response(state: AppState, session_id: &str, value: &Value) {
+async fn handle_pairing_response(
+    state: &AppState,
+    session_id: &str,
+    origin: Option<&mpsc::UnboundedSender<Message>>,
+    value: &Value,
+) {
     let device_key = value.get("deviceKey").and_then(|v| v.as_str());
     let approved = value
         .get("approved")
@@ -1132,11 +1213,20 @@ async fn handle_pairing_response(state: AppState, session_id: &str, value: &Valu
     let Some(session) = sessions.get_mut(session_id) else {
         return;
     };
+    let managed = session_id.starts_with(MANAGED_PREFIX);
+    if managed && !session.horizon.as_ref().zip(origin).is_some_and(|(host, origin)| host.same_channel(origin)) {
+        return;
+    }
 
     // Target the newest pending Voyager connection for this device key.
     // Reconnect storms can leave older approved connections in the session,
     // and those should not absorb the pairing_result meant for the active socket.
-    let voyager = if let Some(key) = device_key {
+    let voyager = if managed {
+        let Some(pairing_id) = value["pairingId"].as_str() else { return };
+        session.voyagers.iter_mut().find(|v| {
+            v.pairing_state == PairingState::Pending && v.pairing_id.as_deref() == Some(pairing_id)
+        })
+    } else if let Some(key) = device_key {
         session.voyagers.iter_mut().rev().find(|v| {
             v.pairing_state == PairingState::Pending
                 && (v.device_key.as_deref() == Some(key) || v.device_key.is_none())
@@ -1153,18 +1243,24 @@ async fn handle_pairing_response(state: AppState, session_id: &str, value: &Valu
         return;
     };
 
-    if approved {
+    if approved && (!managed || assigned_key.is_some() || voyager.device_key.is_some()) {
         voyager.pairing_state = PairingState::Approved;
         if let Some(key) = assigned_key {
             voyager.device_key = Some(key.to_string());
         }
-        let result_msg = serde_json::json!({
+        let mut result_msg = serde_json::json!({
             "v": 1,
             "type": "pairing_result",
             "approved": true,
             "assignedKey": assigned_key,
             "publicKey": horizon_public_key
         });
+        if managed {
+            if let (Some(grants), Some(key)) = (&state.grants, voyager.device_key.as_deref()) {
+                result_msg["assignedKey"] = key.into();
+                result_msg["relayCredential"] = grants.issue_voyager(session_id, key).into();
+            }
+        }
         let _ = voyager.tx.send(Message::Text(result_msg.to_string()));
         info!(session_id = %session_id, has_device_key = voyager.device_key.is_some(), has_horizon_public_key = horizon_public_key.is_some(), "voyager pairing approved");
     } else {
@@ -1541,6 +1637,12 @@ async fn cleanup_connection(
             if let Some(horizon) = session.horizon.as_ref() {
                 if horizon.same_channel(tx) {
                     session.horizon = None;
+                    if session_id.starts_with(MANAGED_PREFIX) {
+                        for voyager in &mut session.voyagers {
+                            voyager.pairing_state = PairingState::Rejected;
+                            let _ = voyager.tx.send(Message::Close(None));
+                        }
+                    }
                 }
             }
         }
@@ -1550,6 +1652,7 @@ async fn cleanup_connection(
                 return;
             };
             let disconnecting_key = disconnecting.device_key.clone();
+            let pairing_id = disconnecting.pairing_id.clone();
             let disconnecting_transport_id = disconnecting.transport_id.clone();
             let disconnecting_path_id = disconnecting.path_id.clone();
 
@@ -1560,6 +1663,7 @@ async fn cleanup_connection(
                 let disconnect_msg = serde_json::json!({
                     "v": 1,
                     "type": "voyager_disconnect",
+                    "pairingId": pairing_id,
                     "deviceKey": disconnecting_key,
                     "transportId": disconnecting_transport_id,
                     "pathId": disconnecting_path_id
@@ -1645,9 +1749,12 @@ fn inject_transport_metadata(
 }
 
 fn token_valid(state: &AppState, token: Option<&str>) -> bool {
-    match state.token.as_deref() {
-        Some(required) => token == Some(required),
-        None => true,
+    if let Some(required) = state.admin_token.as_deref() {
+        token == Some(required)
+    } else if state.grants.is_some() {
+        false
+    } else {
+        state.token.as_deref().is_none_or(|required| token == Some(required))
     }
 }
 

@@ -158,7 +158,7 @@
       </header>
       <form id="connect" hidden>
         <h3 id="voyager-connection-heading">Connection</h3>
-        <label class="visually-hidden">Connection <select id="mode"><option value="lan">LAN</option><option value="relay">Wormhole</option></select></label>
+        <label class="visually-hidden">Connection <select id="mode"><option value="lan">LAN</option><option value="relay" selected>Wormhole</option></select></label>
         <div class="segments settings-choice" role="group" aria-label="Connection mode">
           <button id="mode-relay" type="button" data-icon="globe" aria-pressed="false">Wormhole</button>
           <button id="mode-lan" type="button" data-icon="wifi" aria-pressed="true">LAN Direct</button>
@@ -172,7 +172,7 @@
           <details class="advanced">
             <summary>Advanced</summary>
             <label>Wormhole Server URL <input id="relay-address"></label>
-            <label>Auth Token <input id="token" type="password" autocomplete="off"></label>
+            <label id="relay-token-label">Auth Token <input id="token" type="password" autocomplete="off"></label>
             <label>Device name <input id="device-name" value="Voyager" maxlength="80"></label>
           </details>
         </div>

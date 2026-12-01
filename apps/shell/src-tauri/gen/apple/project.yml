@@ -12,8 +12,8 @@ settingGroups:
     base:
       PRODUCT_NAME: Voyager
       PRODUCT_BUNDLE_IDENTIFIER: dev.icyou.blackhole.voyager
-      MARKETING_VERSION: 1.0.2
-      CURRENT_PROJECT_VERSION: 7
+      MARKETING_VERSION: 1.0.4
+      CURRENT_PROJECT_VERSION: 13
 targetTemplates:
   app:
     type: application
@@ -131,8 +131,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.icyou.blackhole.voyager.activity
         APPLICATION_EXTENSION_API_ONLY: true
-        MARKETING_VERSION: 1.0.2
-        CURRENT_PROJECT_VERSION: 7
+        MARKETING_VERSION: 1.0.4
+        CURRENT_PROJECT_VERSION: 13
         SKIP_INSTALL: true
   VoyagerTunnel:
     type: app-extension
@@ -156,8 +156,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: dev.icyou.blackhole.voyager.tunnel
         CODE_SIGN_ENTITLEMENTS: $(SRCROOT)/../../../../voyager/native/ios/VoyagerTunnel/VoyagerTunnel.entitlements
         APPLICATION_EXTENSION_API_ONLY: true
-        MARKETING_VERSION: 1.0.2
-        CURRENT_PROJECT_VERSION: 7
+        MARKETING_VERSION: 1.0.4
+        CURRENT_PROJECT_VERSION: 13
         BH_RUST_TARGET[sdk=iphoneos*]: aarch64-apple-ios
         BH_RUST_TARGET[sdk=iphonesimulator*]: aarch64-apple-ios-sim
         SWIFT_OBJC_BRIDGING_HEADER: $(SRCROOT)/../../../../voyager/native/ios/VoyagerTunnel/VoyagerTunnel-Bridging-Header.h
