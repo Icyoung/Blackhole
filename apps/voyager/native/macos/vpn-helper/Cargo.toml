@@ -1,0 +1,12 @@
+[package]
+name = "voyager-vpn-helper"
+version = "0.1.0"
+edition = "2021"
+default-run = "voyager-vpn-helper"
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+tunnel = { path = "../../../../../packages/tunnel", features = ["host-tools"] }

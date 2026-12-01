@@ -1,0 +1,128 @@
+<!-- horizon:sidebar -->
+    <aside id="host-sidebar" hidden aria-label="Horizon sidebar">
+      <div class="window-drag" data-tauri-drag-region>
+        <button id="sidebar-toggle" class="icon-button" data-icon="sidebar" aria-label="Expand sidebar" title="Expand sidebar" aria-expanded="false"></button>
+      </div>
+      <footer class="sidebar-footer">
+        <button id="rail-new-group" class="icon-button" data-icon="plus" aria-label="New group" title="New group"></button>
+        <button id="host-settings-button" class="icon-button" data-icon="settings" aria-label="Settings" title="Settings"></button>
+        <button id="host-connect-info" class="icon-button" data-icon="phone" aria-label="Connect mobile device" title="Connect mobile device"></button>
+        <button id="cycle-theme" class="icon-button" data-icon="sun" aria-label="Switch theme" title="Switch theme"></button>
+      </footer>
+    </aside>
+
+<!-- horizon:retry -->
+        <button id="retry-host" hidden>Retry</button>
+
+<!-- horizon:connection -->
+    <dialog id="host-connection-dialog" class="status-dialog" aria-labelledby="host-connection-heading">
+      <header class="dialog-heading">
+        <div><h2 id="host-connection-heading" tabindex="-1" autofocus>Horizon Host</h2><small id="host-connection-subtitle"></small></div>
+        <button type="button" class="icon-button" data-icon="close" data-close aria-label="Close"></button>
+      </header>
+      <p id="host-connection-caption"></p>
+      <div class="host-connection-fields">
+        <div class="key-copy-row" id="host-connection-session-row" hidden>
+          <div><small id="host-connection-session-label">Session ID</small><output id="host-connection-session"></output></div>
+          <button class="icon-button" type="button" data-copy="host-connection-session" data-icon="copy" aria-label="Copy Session ID" title="Copy Session ID"></button>
+        </div>
+        <div class="key-copy-row">
+          <div><small id="host-connection-url-label">LAN URL</small><output id="host-connection-url"></output></div>
+          <button class="icon-button" type="button" data-copy="host-connection-url" data-icon="copy" aria-label="Copy host URL" title="Copy host URL"></button>
+        </div>
+      </div>
+      <span id="host-copy-status" class="visually-hidden" role="status"></span>
+      <footer>
+        <button id="host-connection-config" data-icon="settings">Settings</button>
+        <button class="primary" data-close>Done</button>
+      </footer>
+    </dialog>
+
+<!-- horizon:settings-drag -->
+      <div id="settings-window-drag" data-tauri-drag-region aria-hidden="true"></div>
+
+<!-- horizon:server-pages -->
+        <div class="segments" id="host-settings-modes">
+          <button type="button" data-host-mode="server">Server</button>
+          <button type="button" data-host-mode="client">Client</button>
+        </div>
+        <div class="host-settings-pages" data-host-pages="server">
+          <button type="button" data-host-section="general" data-icon="settings"><span>General</span></button>
+          <button type="button" data-host-section="appearance" data-icon="palette"><span>Appearance</span></button>
+          <button type="button" data-host-section="terminal" data-icon="terminal"><span>Terminal</span></button>
+          <button type="button" data-host-section="network" data-icon="globe"><span>Network</span></button>
+          <button type="button" data-host-section="vpn" data-icon="shield"><span>VPN</span></button>
+          <button type="button" data-host-section="devices" data-icon="devices"><span>Devices</span></button>
+          <button type="button" data-host-section="files" data-icon="folder"><span>Files</span></button>
+          <button type="button" data-host-section="maintenance" data-icon="restart"><span>Maintenance</span></button>
+        </div>
+
+<!-- horizon:appearance-description -->
+          <p id="host-appearance-description" hidden>Applies live to the Horizon workspace and terminal panes.</p>
+
+<!-- horizon:theme-label -->
+              <span id="host-theme-label" hidden>Theme</span>
+
+<!-- horizon:settings -->
+        <section id="host-settings" hidden>
+          <p id="host-info" role="status"></p>
+          <section data-host-card="general">
+            <h3>Identity</h3>
+            <label>Host Name <input id="host-name" maxlength="80"></label>
+          </section>
+          <section data-host-card="network">
+            <h3>Local Network</h3>
+            <div class="host-lan-fields">
+              <label class="host-toggle">LAN Access <input id="host-lan" type="checkbox" role="switch"></label>
+              <label>Port <input id="host-port" type="number" min="1" max="65535"></label>
+            </div>
+          </section>
+          <section data-host-card="files">
+            <h3>File Access</h3>
+            <p>Folders that Horizon is authorized to access.</p>
+            <ul id="bookmarked-folders" class="settings-list" aria-label="Bookmarked folders"></ul>
+            <footer id="bookmark-actions" hidden>
+              <button id="allow-folder" type="button">Allow folder</button>
+            </footer>
+          </section>
+          <section data-host-card="network">
+            <h3>Wormhole Relay</h3>
+            <p>Remote access from Voyager over the internet.</p>
+            <label class="host-toggle">Enable Wormhole <input id="host-relay" type="checkbox" role="switch"></label>
+            <label>Wormhole address <input id="host-relay-address"></label>
+            <label>Set relay token <input id="host-relay-token" type="password" autocomplete="off"></label>
+            <div id="host-session-code-row" hidden><span id="host-session-code-label">Session ID</span><output id="host-session-code"></output></div>
+          </section>
+          <section data-host-card="vpn">
+            <h3>VPN Server</h3>
+            <p>WireGuard VPN server for direct P2P &amp; internal routing.</p>
+            <label class="host-toggle">Enable WireGuard <input id="host-vpn" type="checkbox" role="switch"></label>
+            <button id="vpn-approval" type="button" hidden>Open VPN helper approval</button>
+          </section>
+          <section data-host-card="devices">
+            <h3>Authorized Devices</h3>
+            <p>Voyager clients allowed to connect without re-approval.</p>
+            <ul id="paired-devices" class="settings-list" aria-label="Paired devices"></ul>
+          </section>
+          <section data-host-card="maintenance">
+            <h3>Horizon daemon</h3>
+            <p id="host-restart-description">Restart the daemon to apply saved server settings.</p>
+            <footer>
+              <button id="host-restart" type="button" data-icon="restart" disabled>Restart daemon</button>
+            </footer>
+          </section>
+        </section>
+
+<!-- horizon:pairing -->
+    <dialog id="pairing-dialog">
+      <form id="pairing-form" method="dialog">
+        <header class="dialog-heading">
+          <span class="welcome-icon" data-icon="devices"></span>
+          <div><h2>Connection Request</h2><small>Incoming Voyager pairing</small></div>
+        </header>
+        <p class="target"><span data-icon="devices"></span><span id="pairing-device"></span></p>
+        <p class="pairing-copy">A new device is attempting to pair with this Horizon host. Approve if you recognize this device.</p>
+        <label class="check"><input id="remember-device" type="checkbox" checked> Remember device</label>
+        <footer><button value="reject">Decline</button><button class="primary" value="approve">Approve</button></footer>
+      </form>
+    </dialog>

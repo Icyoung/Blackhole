@@ -21,7 +21,7 @@
 - `docs/wg-direct-roadmap.md`
 - `docs/remove-wg-relay.md`
 
-VPN 三平面（控制 WS / WG UDP / 隧道内 PTY WS）以这些文档与决策 2276 / design `0b0fc273` 为准。§1.4 Mode 3、§3 Wormhole 黄金法则、§5 通信协议、§7.3 PTY 落点是当前真相。§2.1–2.3 的 Flutter 平台通道图是历史描述。**不要**把 `/wg-relay`、DERP、`0x4248` 帧、或物理网卡上的 app WS 当成当前数据面。
+VPN 三平面（控制 WS / WG UDP / 隧道内 PTY WS）以这些文档与决策 2276 / design `0b0fc273` 为准。§1.4 Mode 3、§3 Wormhole 黄金法则、§5 通信协议、§7.3 PTY 落点是当前真相。**不要**把 `/wg-relay`、DERP、`0x4248` 帧、或物理网卡上的 app WS 当成当前数据面。
 
 ---
 
@@ -50,40 +50,13 @@ VPN 三平面（控制 WS / WG UDP / 隧道内 PTY WS）以这些文档与决策
 
 ### 1.3 架构总览
 
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                              NETWORK LAYER                               │
-├─────────────────────────────────────────────────────────────────────────┤
-│                                                                          │
-│   ┌─────────────────┐              ┌─────────────────┐                  │
-│   │    Horizon      │              │    Voyager      │                  │
-│   │ (Terminal Agent)│              │(Remote Control) │                  │
-│   │                 │              │                 │                  │
-│   │  ┌───────────┐  │              │  ┌───────────┐  │                  │
-│   │  │  Flutter  │  │              │  │  Flutter  │  │                  │
-│   │  │  UI shell │  │              │  │    UI     │  │                  │
-│   │  └─────┬─────┘  │              │  └─────┬─────┘  │                  │
-│   │        │        │              │        │        │                  │
-│   │  ┌─────┴─────┐  │              │  ┌─────┴─────┐  │                  │
-│   │  │ horizon-  │  │              │  │  Terminal │  │                  │
-│   │  │  daemon   │  │              │  │  Emulator │  │                  │
-│   │  │ PTY/ConPTY│  │              │  └───────────┘  │                  │
-│   │  │ pairing WG│  │              │  Native WG/TUN  │                  │
-│   │  └───────────┘  │              │  (optional)     │                  │
-│   └────────┬────────┘              └────────┬────────┘                  │
-│            │                                │                            │
-│            │ WebSocket (control + fallback) │ WebSocket / WG UDP        │
-│            │                                │                            │
-│            ▼                                ▼                            │
-│   ┌─────────────────────────────────────────────────────────────────┐   │
-│   │                          Wormhole                                │   │
-│   │  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────────┐  │   │
-│   │  │    Auth     │  │  Signaling  │  │   Opaque WS forward    │  │   │
-│   │  │   Gateway   │  │ + UDP 6666  │  │  (does not own PTY)    │  │   │
-│   │  └─────────────┘  └─────────────┘  └─────────────────────────┘  │   │
-│   └─────────────────────────────────────────────────────────────────┘   │
-│                                                                          │
-└─────────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+    V["Voyager 前端"] -->|"控制与回退"| W["Wormhole"]
+    W -->|"WebSocket"| D["Horizon daemon"]
+    V -->|"LAN 或隧道内 WebSocket"| D
+    H["Horizon 桌面界面"] -->|"本机 HTTP / WebSocket"| D
+    D --> P["PTY / ConPTY"]
 ```
 
 ### 1.4 网络模式
@@ -159,73 +132,20 @@ macOS 本机投递：pf `rdr` 打在 **utun** 上，把 `10.13.37.1:lanPort` DNA
 
 ## 2. Horizon（Terminal Agent）详细设计
 
-**当前运行时：** 主机侧真相是 `horizon-daemon`（Rust）：PTY/ConPTY、配对、分组、LAN/Wormhole WebSocket、WG server。Flutter 是设置与 UI shell，不再是 PTY 的权威实现。下面 2.1–2.3 的 Flutter PtyManager / `com.blackhole/pty` 图是**历史描述**，实施时以 daemon 为准（见 §7.3）。
-
 ### 2.1 整体架构
 
-```
-┌────────────────────────────────────────────────────────────────────┐
-│                         Flutter Application                        │
-│  ┌──────────────────────────────────────────────────────────────┐  │
-│  │                        Dart Layer                             │  │
-│  │  ┌─────────────┐  ┌─────────────┐  ┌──────────────────────┐  │  │
-│  │  │  Terminal   │  │  Connection │  │     Session          │  │  │
-│  │  │  Service    │  │  Manager    │  │     Manager          │  │  │
-│  │  └──────┬──────┘  └──────┬──────┘  └──────────────────────┘  │  │
-│  │         │                │                                    │  │
-│  │         │ MethodChannel  │ WebSocket                         │  │
-│  │         ▼                ▼                                    │  │
-│  │  ┌──────────────────────────────────────────────────────────┐│  │
-│  │  │              Platform Channel Interface                   ││  │
-│  │  │  • startShell(shellPath, env, size)                      ││  │
-│  │  │  • writeStdin(bytes)                                     ││  │
-│  │  │  • resizeTerminal(rows, cols)                            ││  │
-│  │  │  • killShell()                                           ││  │
-│  │  │  • Stream<Uint8List> stdout                              ││  │
-│  │  └──────────────────────────────────────────────────────────┘│  │
-│  └──────────────────────────────────────────────────────────────┘  │
-│                                │                                    │
-│                                │ Platform Channel                   │
-│                                ▼                                    │
-│  ┌──────────────────────────────────────────────────────────────┐  │
-│  │                     Native Plugin Layer                       │  │
-│  │                                                               │  │
-│  │   macOS/Linux                      Windows                    │  │
-│  │   ┌─────────────────────┐        ┌─────────────────────┐     │  │
-│  │   │    PtyManager       │        │   ConPtyManager     │     │  │
-│  │   │    (forkpty)        │        │  (CreatePseudo-     │     │  │
-│  │   │                     │        │   Console)          │     │  │
-│  │   └─────────┬───────────┘        └─────────┬───────────┘     │  │
-│  │             │                              │                 │  │
-│  │             ▼                              ▼                 │  │
-│  │   ┌─────────────────────┐        ┌─────────────────────┐     │  │
-│  │   │   /bin/zsh          │        │   cmd.exe / pwsh    │     │  │
-│  │   └─────────────────────┘        └─────────────────────┘     │  │
-│  └──────────────────────────────────────────────────────────────┘  │
-└────────────────────────────────────────────────────────────────────┘
-```
+Horizon 的桌面界面通过 Tauri 命令查找或启动 `horizon-daemon`，并管理配对、设置与本机功能。daemon 负责终端会话、历史、分组、LAN/Wormhole WebSocket 和 WireGuard 服务端。
 
-### 2.2 Platform Channel 接口
+### 2.2 终端接口
 
-| 方法 | 参数 | 返回 | 说明 |
-|------|------|------|------|
-| `startShell` | rows, cols, shellPath? | sessionId | 启动新 shell |
-| `writeStdin` | sessionId, data | void | 写入 stdin |
-| `resize` | sessionId, rows, cols | void | 调整终端尺寸 |
-| `kill` | sessionId | void | 终止 shell |
-
-**EventChannel**: `com.blackhole/pty/output` - stdout 数据流
+桌面与远程客户端通过 WebSocket 使用同一套会话和终端协议。会话的创建、关闭和历史同步走 JSON 控制消息，输入、输出与窗口尺寸走二进制帧。协议详见第 5 节。
 
 ### 2.3 平台 PTY 实现
 
-| 特性 | macOS/Linux | Windows |
-|------|-------------|---------|
-| API | `forkpty()` | `CreatePseudoConsole()` |
-| 信号 | SIGWINCH, SIGTERM | ResizePseudoConsole, TerminateProcess |
-| 默认 Shell | `$SHELL` / `/bin/zsh` | PowerShell / cmd |
-| 最低版本 | macOS 10.13, Ubuntu 18.04 | Windows 10 1809 |
-| 读取模式 | 独立线程 + select/GCD | 独立线程 + ReadFile |
-| Buffer 大小 | 4KB | 4KB |
+| 平台 | API | 默认 Shell |
+| --- | --- | --- |
+| macOS / Linux | `forkpty()` | `$SHELL`，缺省时使用系统 Shell |
+| Windows | `CreatePseudoConsole()` | `COMSPEC`，通常为 `cmd.exe` |
 
 ### 2.4 Shell 生命周期
 
@@ -392,10 +312,10 @@ Wormhole 的黄金法则：
 
 | 方案 | 优点 | 缺点 | 推荐场景 |
 |------|------|------|----------|
-| **Flutter App** | 原生体验、推送支持 | 需要安装 | 日常使用 |
+| **Tauri App** | 原生体验、推送支持 | 需要安装 | 日常使用 |
 | **Web App (PWA)** | 无需安装、跨平台 | 浏览器限制 | 临时使用 |
 
-**推荐：Flutter App 为主，Web 为辅**
+**原生应用与 Web 共用终端前端**
 
 ### 4.2 终端渲染架构
 
@@ -437,14 +357,13 @@ Wormhole 的黄金法则：
 │                                ▼                                     │
 │   ┌───────────────────────────────────────────────────────────────┐ │
 │   │                     Render Layer                               │ │
-│   │   Flutter: CustomPainter / Canvas                              │ │
-│   │   Web: Canvas 2D                                               │ │
+│   │   xterm.js in the browser or native WebView                    │ │
 │   └───────────────────────────────────────────────────────────────┘ │
 │                                                                      │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-**终端渲染库：** xterm.dart
+**终端渲染库：** xterm.js
 
 ### 4.3 手机输入方案
 
@@ -482,7 +401,7 @@ Wormhole 的黄金法则：
 
 ## 5. 通信协议设计
 
-同一条 WebSocket 上是 **JSON 文本控制面 + version-1 紧凑二进制 PTY 面**。实现：`horizon/daemon/src/main.rs`（`decode_binary` / `encode_binary`）与 `voyager/lib/src/services/connection_manager.dart`。**不存在** 8 字节 `0x4248`（“BH”）魔数帧；那是已废弃的愿景稿。
+同一条 WebSocket 上是 **JSON 文本控制面 + version-1 紧凑二进制 PTY 面**。实现：`apps/horizon/daemon/src/main.rs`（`decode_binary` / `encode_binary`）与 `packages/terminal/transport/connection.js`。**不存在** 8 字节 `0x4248`（“BH”）魔数帧；那是已废弃的愿景稿。
 
 ### 5.1 分流
 
@@ -632,55 +551,29 @@ E2E Encryption
 
 ## 7. 代码组织结构
 
-### 7.1 模块化设计
+### 7.1 应用与协议
 
-```
-lib/
-├── main.dart                    # 入口，配置初始化
-└── src/
-    ├── app.dart                 # MaterialApp 配置
-    ├── pages/
-    │   └── home_page.dart       # 主页面
-    ├── controllers/
-    │   └── horizon_controller.dart  # 核心控制器 (Horizon)
-    ├── models/
-    │   ├── terminal_group.dart      # 分组数据模型
-    │   └── dev_mode_config.dart     # 开发模式配置
-    ├── services/
-    │   ├── terminal_service.dart    # PTY 平台通道接口
-    │   ├── connection_manager.dart  # WebSocket 连接管理
-    │   ├── terminal_manager.dart    # 终端实例管理
-    │   ├── group_manager.dart       # 分组业务逻辑
-    │   ├── group_store.dart         # 分组本地状态
-    │   └── ws_server.dart           # WebSocket 服务器 (Horizon)
-    └── widgets/
-        ├── common/                  # 通用组件
-        ├── cards/                   # 卡片组件 (Horizon)
-        ├── chrome/                  # 标签栏组件
-        ├── keyboard/                # 虚拟键盘
-        ├── group_drawer.dart        # 分组抽屉
-        ├── settings_drawer.dart     # 设置抽屉
-        └── terminal_window_card.dart
-```
+| 路径 | 职责 |
+|------|------|
+| `apps/shell/frontend/main.js` | 应用装配、终端工作区与产品设置的接线 |
+| `packages/terminal/ui/` | 共用终端组件、输入和主题 |
+| `packages/terminal/workspace/` | 会话、分组和分屏布局 |
+| `packages/terminal/transport/connection.js` | WebSocket 连接与重连 |
+| `packages/terminal/transport/protocol.js` | PTY 二进制帧编解码 |
+| `apps/shell/src-tauri/` | Tauri 命令、原生窗口、移动端 VPN 与打包 |
+| `apps/horizon/` | 主机服务、会话管理、PTY 与 VPN |
+| `services/wormhole/` | Rust 中继 |
 
-### 7.2 Services 层职责
+### 7.2 平台 PTY
 
-| Service | 职责 | 生命周期 |
-|---------|------|----------|
-| `ConnectionManager` | WebSocket 连接、协议处理、重连 | 跟随 HomePage |
-| `TerminalManager` | 终端实例管理、滚动控制 | 跟随 HomePage |
-| `GroupManager` | 分组 CRUD、持久化、会话生命周期 | 跟随 Controller |
-
-### 7.3 平台特定代码（PTY 在 daemon，不在 Flutter）
-
-PTY/ConPTY 由 `horizon-daemon` 拥有。下面这些路径 **不存在**，不要对着它们改：`horizon/macos/Runner/PtyManager.swift`、`horizon/linux/runner/pty_manager.cc`、`horizon/windows/runner/pty_manager.cpp`。
+PTY/ConPTY 由 `horizon-daemon` 管理。
 
 | 平台 | 文件位置 | 实现 |
 |------|----------|------|
-| macOS / Linux | `horizon/daemon/src/main.rs`（`spawn_pty_session`） | `forkpty` |
-| Windows | `horizon/daemon/src/main.rs`（ConPTY） | `CreatePseudoConsole` |
+| macOS / Linux | `apps/horizon/daemon/src/main.rs`（`spawn_pty_session`） | `forkpty` |
+| Windows | `apps/horizon/daemon/src/main.rs`（ConPTY） | `CreatePseudoConsole` |
 
-Flutter 桌面壳通过 daemon 的 HTTP/WS 管理会话，不是 `com.blackhole/pty` MethodChannel。§2.1–2.3 里的 Platform Channel 图是历史描述。
+Tauri 桌面壳通过 daemon 的 HTTP/WS 管理会话。
 
 ---
 

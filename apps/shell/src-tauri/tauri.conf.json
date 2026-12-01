@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Horizon",
+  "mainBinaryName": "Horizon",
+  "version": "1.0.2",
+  "identifier": "dev.icyou.blackhole.horizon",
+  "build": { "frontendDist": "../dist-horizon", "beforeBuildCommand": "npm --prefix ../.. run build -- --mode horizon --outDir dist-horizon" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "title": "Horizon", "width": 1040, "height": 680, "minWidth": 440, "minHeight": 320 }],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost ws: wss:; object-src 'none'; frame-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/icon.png"],
+    "macOS": { "minimumSystemVersion": "13.0" }
+  }
+}

@@ -1,7 +1,14 @@
-docs/
+# Local design and review notes
+docs/complete-vpn-direct.md
+docs/keyboard-design.md
+docs/remove-wg-relay-*-review.md
 landing/
 internal/
 xterm/
+
+# Frontend build artifacts
+/node_modules/
+!/package-lock.json
 
 # Rust build artifacts
 **/target/

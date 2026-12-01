@@ -1,32 +1,15 @@
 # Native VPN (iOS, Android, macOS)
 
-Blackhole's native WireGuard client:
+Voyager's VPN switch controls WireGuard in the Tauri client. iOS uses the
+`VoyagerTunnel` Network Extension, Android uses `VpnService`, and macOS uses
+the Swift VPN bridge with `voyager-vpn-helper`.
 
-- Compile flag `BH_ENABLE_NATIVE_VPN` defaults to **true**. That flag is
-  **not** the user toggle. The user toggle is `vpnEnabled` in app settings.
-- `vpnEnabled` default-on for new installs is a separate product gate
-  (stay-up). Do not treat the compile flag as "VPN is on."
-- iOS uses a Network Extension packet tunnel (`VoyagerTunnel`).
-- Android uses `VpnService`.
-- macOS Voyager uses a **userspace** `VpnPlugin` + `voyager-vpn-helper`.
-  `voyager/macos/VoyagerTunnel/` exists as research and is **not** the live
-  path.
-
-## What exists in repo
-
-- `voyager/ios/Runner.xcodeproj` includes the `VoyagerTunnel` app extension.
-- `voyager/ios/Runner/VpnPlugin.swift` exposes the Flutter method/event channels.
-- `voyager/ios/VoyagerTunnel/PacketTunnelProvider.swift` runs the packet tunnel
-  and links against vendored `blackhole-wg`.
-- `voyager/macos/Runner/VpnPlugin.swift` + bundled `voyager-vpn-helper`
-  (userspace TUN). This docs PR describes the **linearized stack** where
-  PR5 (handshake-gated native) lands before it: missing helper/TUN is a
-  **hard error** (fail closed). Handshake-only without TUN cannot carry
-  `ws://10.13.37.1`. Do not treat a PR4-only plugin that logs
-  `continuing without TUN` as the product.
-- `voyager/lib/src/services/vpn_service.dart` — `isFeatureEnabled` reads
-  `BH_ENABLE_NATIVE_VPN` (default true). Supported platforms: iOS, macOS,
-  Android. Web / Linux / Windows Voyager have no VPN plugin.
+- The iOS app and extension are configured in `apps/shell/src-tauri/gen/apple/project.yml`.
+- `apps/voyager/native/ios/VoyagerVpnPlugin.swift` exposes the native runtime to Tauri.
+- The packet tunnel under `apps/voyager/native/ios/VoyagerTunnel/` links against the Rust
+  tunnel library.
+- `apps/shell/src-tauri/gen/android/app/` packages the Android service and JNI
+  runtime from `apps/voyager/native/android/vpn/`.
 
 ## Three-plane handoff
 
@@ -56,49 +39,18 @@ profile/certificate setup:
 
 The repo already points Xcode at these identifiers via:
 
-- `voyager/ios/Runner/Runner.entitlements`
-- `voyager/ios/VoyagerTunnel/VoyagerTunnel.entitlements`
+- `apps/shell/src-tauri/gen/apple/blackhole-shell_iOS/blackhole-shell_iOS.entitlements`
+- `apps/voyager/native/ios/VoyagerTunnel/VoyagerTunnel.entitlements`
 
 ## Local validation
 
-Install pods if needed:
-
 ```bash
-cd voyager/ios
-pod install
+npm ci
+npm run ios -- --debug --no-sign --archive-only --target aarch64-sim
 ```
 
-Simulator build:
-
-```bash
-xcodebuild -workspace voyager/ios/Runner.xcworkspace \
-  -scheme Runner \
-  -sdk iphonesimulator \
-  -destination 'generic/platform=iOS Simulator' \
-  CODE_SIGNING_ALLOWED=NO build
-```
-
-Generic device build:
-
-```bash
-xcodebuild -workspace voyager/ios/Runner.xcworkspace \
-  -scheme Runner \
-  -sdk iphoneos \
-  -destination 'generic/platform=iOS' \
-  CODE_SIGNING_ALLOWED=NO build
-```
-
-Run Voyager (compile flag already defaults true; pass it only to be explicit
-or to disable with `false`):
-
-```bash
-cd voyager
-flutter run -d ios
-# optional: --dart-define=BH_ENABLE_NATIVE_VPN=true
-```
-
-The in-app **VPN** switch is `vpnEnabled`. Turning the compile flag on does
-not start a tunnel by itself.
+For a signed device build, run `npm run ios` with the
+provisioning profiles configured in Xcode.
 
 ## Runtime notes
 
@@ -110,7 +62,7 @@ not start a tunnel by itself.
 - Native `connected` means a WireGuard **handshake**, not "UDP socket
   exists."
 - The packet tunnel writes structured status to the shared App Group
-  container so Flutter can show `connecting`, `connected`, `disconnecting`,
+  container so Voyager can show `connecting`, `connected`, `disconnecting`,
   and `error`.
 - Split tunnel: only `10.13.37.0/24` (+ optional `internalRoutes`).
 

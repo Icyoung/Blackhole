@@ -1,0 +1,1708 @@
+import {mountTerminalPane} from '../../../packages/terminal/ui/terminal-pane.js';
+import '../../../packages/terminal/ui/style.css';
+import {Frame, frame, hex, resize} from '../../../packages/terminal/transport/protocol.js';
+import {TerminalConnection, DEFAULT_RELAY} from '../../../packages/terminal/transport/connection.js';
+import {mountTerminalTouch} from '../../../packages/terminal/ui/terminal-touch.js';
+import {mountKeyboard} from '../../../packages/terminal/ui/keyboard.js';
+import {mountVoyagerView} from '../../voyager/ui/mount-view.js';
+import {WireGuard} from '../../voyager/ui/wireguard.js';
+import {iconButton, setIcon} from '../../../packages/terminal/ui/icons.js';
+import {appendSessionTitle, observeSessionScroll, renderSessionTitle, updateScrollFade, updateSessionRows} from '../../../packages/terminal/ui/session-label.js';
+import {renderSessionGroups} from '../../../packages/terminal/ui/session-groups.js';
+import {terminalTheme} from '../../../packages/terminal/ui/terminal-theme.js';
+import {defaultQuickActions, mountQuickActions} from '../../../packages/terminal/ui/quick-actions.js';
+import {createTerminalWorkspace, defaultGroupId} from '../../../packages/terminal/workspace/sessions.js';
+import {automaticColumns, dropSide, effectiveLayout, equalizeGrid, fallbackLayout, measureGrid, movePane, paneOrder, resizeGrid} from '../../../packages/terminal/workspace/split-layout.js';
+
+const $ = id => document.getElementById(id);
+const invoke = window.__TAURI__?.core.invoke;
+const nativeEvents = window.__TAURI__?.event;
+const settingsWindow = window.__BLACKHOLE_SETTINGS_WINDOW === true;
+const root = document.documentElement;
+const desktopMac = !!invoke && navigator.userAgent.includes('Macintosh');
+const iosDevice = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const nativeIOS = !!invoke && iosDevice;
+const nativeIPhone = nativeIOS && navigator.userAgent.includes('iPhone');
+const nativeAndroid = !!invoke && /Android/i.test(navigator.userAgent);
+const nativeAndroidPhone = nativeAndroid && /Mobile/i.test(navigator.userAgent);
+const nativePhone = nativeIPhone || nativeAndroidPhone;
+const mobileDevice = iosDevice || navigator.userAgent.includes('Android');
+if (nativeIOS) {
+  const viewport = document.querySelector('meta[name="viewport"]');
+  viewport.content += ', minimum-scale=1, maximum-scale=1, user-scalable=no';
+}
+const colorScheme = matchMedia('(prefers-color-scheme: dark)');
+const narrowWindow = matchMedia('(max-width: 599px)');
+const workspace = createTerminalWorkspace();
+const {panes, groupFor, groupSessionIds} = workspace;
+const encoder = new TextEncoder();
+const defaultLan = 'ws://127.0.0.1:9527/ws';
+const defaults = {fontSize: mobileDevice ? 11.5 : 13, theme: 'light', quick: true, ...defaultQuickActions, command: false, keyboard: false, grid: false, sidebar: false, vpn: true, compact: false};
+const preferences = {...defaults, ...readStore('appearance')};
+if (!Array.isArray(preferences.hiddenQuickActions)) preferences.hiddenQuickActions = defaults.hiddenQuickActions;
+if (!Array.isArray(preferences.quickActionOrder)) preferences.quickActionOrder = defaults.quickActionOrder;
+// Older versions saved two empty arrays for the uncustomized layout.
+if (!preferences.hiddenQuickActions.length && !preferences.quickActionOrder.length) {
+  Object.assign(preferences, defaultQuickActions);
+}
+const localKey = 'blackhole-tauri:';
+const INPUT_CHUNK = 1024;
+const foldedGroups = new Set();
+const expandedPhoneGroups = new Set();
+let active;
+let selectedTabPosition;
+let terminalPage;
+let activeGroup = defaultGroupId;
+let endpointKey;
+let streamMode;
+let initialSelection;
+let groupInfoLoaded = false;
+let host;
+let hostClientMode;
+let phoneSessionOrigin;
+let narrowSidebarExpanded = false;
+let fitTask;
+let vpn;
+let authorizedProfile;
+let horizonUI;
+let draggedSession;
+let lastStatus = 'Disconnected';
+let liveActivityConnected;
+let liveActivityUpdate = Promise.resolve();
+let sessionDialogTarget;
+let choosingGroupDirectory = false;
+let currentProfile = {mode: 'lan', address: defaultLan};
+let hostSettingsMode = 'server';
+const hostSettingsSections = {server: 'general', client: 'connection'};
+let themePreview;
+let gridLayout;
+let gridColumnCount;
+let dividerDrag;
+let draggedPane;
+root.toggleAttribute('data-settings-window', settingsWindow);
+root.toggleAttribute('data-native-android', nativeAndroid);
+
+function readStore(key) {
+  try { return JSON.parse(localStorage.getItem('blackhole-tauri:' + key)); } catch { return null; }
+}
+
+function writeStore(key, value) {
+  try {
+    localStorage.setItem(localKey + key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function status(message) {
+  lastStatus = message;
+  const connected = connection.connected;
+  const pairing = message.startsWith('Waiting for Horizon approval');
+  const pending = pairing || /^(Connecting|Starting|Restarting)|retrying/.test(message);
+  if (nativeIPhone && !pending && liveActivityConnected !== connected) {
+    liveActivityConnected = connected;
+    liveActivityUpdate = liveActivityUpdate.then(() => invoke('voyager_set_live_activity', {connected}))
+      .catch(error => console.warn('Voyager Live Activity:', error));
+  }
+  root.dataset.connection = connected ? 'connected' : pending ? 'pending' : 'disconnected';
+  const action = connected ? 'Disconnect' : pending ? 'Cancel connection' : 'Connect';
+  if (nativePhone) {
+    const button = $('phone-connection-action');
+    button.title = action;
+    button.setAttribute('aria-label', action);
+    button.setAttribute('aria-busy', String(pending));
+    setIcon(button, connected || pending ? 'wifi' : 'wifiOff');
+  }
+  const direct = connected && (currentProfile?.mode === 'lan' || message.includes('WireGuard'));
+  root.toggleAttribute('data-direct', direct);
+  const transport = currentProfile?.mode === 'relay' ? 'Remote' : 'LAN';
+  $('status').textContent = direct ? (message.includes('WireGuard') ? 'Direct P2P' : 'LAN Direct')
+    : message === 'Disconnected' ? transport + ' · Disconnected'
+    : message === 'Connected through Wormhole' ? 'Wormhole Relay' : message;
+  $('connection-button').setAttribute('aria-pressed', String(connected));
+  $('connection-button').setAttribute('aria-label', action);
+  $('connection-button').title = action;
+  setIcon($('connection-button'), pending ? 'close' : 'bolt');
+  $('status-connect').lastChild.textContent = action;
+  $('save-connection').lastChild.textContent = nativePhone ? 'Save' : connected ? 'Apply & Reconnect' : 'Connect';
+  for (const id of ['new', 'new-compact', 'empty-new', 'new-group']) $(id).disabled = !connected;
+  const notice = $('connection-notice');
+  if (host) $('rail-new-group').disabled = !connected;
+  notice.hidden = !pairing && !/unable|refused|declined|offline|protocol error/i.test(message);
+  notice.toggleAttribute('data-pairing', pairing);
+  $('notice-text').textContent = pairing ? 'Authorizing connection…' : message;
+  $('cancel-connection').hidden = nativePhone || !pairing;
+  $('connection-summary').textContent = message;
+  for (const button of $('quick-actions').querySelectorAll('[data-needs-connection]')) button.disabled = !connected;
+  updateEmpty();
+  if (nativePhone) updateNavigation();
+}
+
+function updateEmpty() {
+  const connected = connection.connected;
+  const pending = root.dataset.connection === 'pending';
+  const isHost = host && !hostClientMode;
+  const profile = currentProfile;
+  $('empty-title').textContent = isHost
+    ? connected ? 'No active sessions' : 'Connecting to Horizon daemon...'
+    : connected ? 'No active sessions in this group' : pending ? lastStatus : 'Ready to connect';
+  $('empty-subtitle').textContent = isHost
+    ? connected ? 'Create a session or press ' + (desktopMac ? '⌘T' : 'Ctrl+T') + ' to open a terminal.' : 'Waiting for local daemon socket to become ready.'
+    : (profile?.mode === 'relay' ? 'Remote via Wormhole · Auto P2P Direct' : 'Direct Local Network (LAN)');
+  $('empty-subtitle').hidden = !isHost && (connected || pending);
+  const target = profile?.mode === 'relay' ? (profile.code ? 'Session ' + profile.code : 'No Session ID set') : profile?.address;
+  $('empty-target').hidden = isHost || connected || pending;
+  $('target-address').textContent = target || defaultLan;
+  setIcon($('empty-target').firstElementChild, profile?.mode === 'relay' ? 'globe' : 'wifi');
+  $('empty-connect').hidden = nativePhone || isHost || connected || pending;
+  $('empty-settings').hidden = isHost || connected || pending;
+  $('empty-new').hidden = !isHost && !connected;
+}
+
+const connection = new TerminalConnection({
+  receive,
+  status,
+  autoReconnect: nativePhone,
+  authorized(profile) {
+    authorizedProfile = profile;
+    if (preferences.vpn) vpn?.prepare(profile);
+  },
+  transportChanged(throughWireGuard) {
+    if (!throughWireGuard) vpn?.stop();
+    for (const pane of panes.values()) pane.replay.sync(streamMode);
+  },
+  disconnected({temporary}) {
+    closeDialog($('close-session-dialog'));
+    if (sessionDialogTarget?.folderPicker) closeDialog($('sessions-dialog'));
+    authorizedProfile = undefined;
+    if (!temporary) vpn?.stop();
+    for (const pane of panes.values()) {
+      pane.replay.disconnect();
+      pane.size = undefined;
+    }
+  },
+  paired(profile) {
+    if (profile.deviceKey) {
+      if (invoke && !host) {
+        invoke('voyager_save_relay_credentials', {
+          relay: profile.address, deviceKey: profile.deviceKey, token: profile.token || null,
+        }).catch(() => {});
+      } else {
+        const origin = new URL(profile.address).origin;
+        writeStore('relay:' + origin, {
+          ...localRelayCredentials(origin),
+          deviceKey: profile.deviceKey,
+          ...(profile.token && {token: profile.token}),
+          ...(profile.publicKey && {publicKey: profile.publicKey}),
+        });
+      }
+    }
+  },
+});
+
+if (nativePhone) {
+  window.addEventListener('online', () => connection.resume());
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) connection.resume();
+  });
+}
+
+function sessionIds() {
+  return workspace.sessionIds(activeGroup);
+}
+
+function titleFor(id, index = sessionIds().indexOf(id)) {
+  return workspace.titleFor(id, index);
+}
+
+function chooseSession(groupId, id, focus = true) {
+  activeGroup = groupId;
+  if ($('groups-dialog').hasAttribute('open')) closeDialog($('groups-dialog'));
+  select(id, focus);
+}
+
+function closeSession(id) {
+  if (!connection.connected || !panes.has(id)) return;
+  const dialog = $('close-session-dialog');
+  dialog.dataset.sessionId = id;
+  renderSessionTitle($('close-session-name'), titleFor(id));
+  openDialog(dialog);
+}
+
+$('confirm-close-session').onclick = () => {
+  const dialog = $('close-session-dialog');
+  const id = dialog.dataset.sessionId;
+  closeDialog(dialog);
+  if (connection.connected && panes.has(id)) connection.command('close', {sessionId: id});
+};
+
+function updateNavigation() {
+  const list = $('group-list');
+  const connected = connection.connected;
+  if (nativePhone) $('phone-create').disabled = !connected;
+  updateSessionRows(list, () => renderSessionGroups(list, {
+    workspace, search: $('group-search').value, connected, nativePhone, host, active, activeGroup,
+    expandedPhoneGroups, foldedGroups, selectGroup: chooseSession, selectSession: chooseSidebarSession,
+    manage: openSessionDialog, showSidebar: () => setSidebarExpanded(true), redraw: updateNavigation,
+    createSession(groupId) {
+      if (nativePhone) {
+        expandedPhoneGroups.add(groupId);
+        phoneSessionOrigin = {query: $('group-search').value, scrollTop: list.scrollTop};
+      }
+      chooseSession(groupId, undefined, false);
+      connection.command('create', {groupId});
+    },
+  }));
+}
+
+function chooseSidebarSession(groupId, id) {
+  const search = $('group-search');
+  const fromSearch = search.value.trim() !== '';
+  if (nativePhone) {
+    phoneSessionOrigin = {query: search.value, scrollTop: $('group-list').scrollTop};
+    search.blur();
+  } else if (fromSearch) search.value = '';
+  chooseSession(groupId, id, !nativePhone);
+  if (fromSearch && host) {
+    const list = $('group-list');
+    list.querySelector('.group-item[data-active] .group-session[data-active]')
+      ?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    updateScrollFade(list);
+  }
+}
+
+function option(value, name) {
+  return new Option(name, value);
+}
+
+function folderName(path) {
+  return path.split('/').filter(Boolean).pop() ?? path;
+}
+
+function updateTabs() {
+  const ids = sessionIds();
+  const tabs = $('tabs');
+  root.toggleAttribute('data-has-sessions', ids.length > 0);
+  root.toggleAttribute('data-multiple-sessions', ids.length > 1);
+  if (nativePhone) {
+    renderSessionTitle($('phone-session-title'), active ? titleFor(active, ids.indexOf(active)) : 'Terminal');
+    updateNavigation();
+    return;
+  }
+  updateSessionRows(tabs, () => tabs.replaceChildren(...ids.map((id, index) => {
+    const tab = document.createElement('div');
+    tab.className = 'tab';
+    tab.toggleAttribute('data-active', active === id);
+    const button = document.createElement('button');
+    button.className = 'tab-label';
+    const name = titleFor(id, index);
+    appendSessionTitle(button, name);
+    renderSessionTitle(panes.get(id).caption, name);
+    button.setAttribute('aria-current', String(active === id));
+    button.onclick = () => select(id, true);
+    if (!host) button.oncontextmenu = event => {
+      event.preventDefault();
+      openSessionDialog('session', activeGroup, id);
+    };
+    button.draggable = true;
+    button.ondragstart = event => {
+      draggedSession = id;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', id);
+    };
+    button.ondragover = event => {
+      if (draggedSession && draggedSession !== id) event.preventDefault();
+    };
+    button.ondragend = () => { draggedSession = undefined; };
+    button.ondrop = event => {
+      if (!draggedSession || draggedSession === id) return;
+      event.preventDefault();
+      const oldIndex = ids.indexOf(draggedSession);
+      if (oldIndex < 0) return;
+      connection.command('group_move_session', {
+        sessionId: draggedSession, groupId: activeGroup, oldIndex,
+        newIndex: index > oldIndex ? index + 1 : index,
+      });
+      draggedSession = undefined;
+    };
+    const close = iconButton('close', 'Close ' + name, () => closeSession(id));
+    close.classList.add('tab-close');
+    tab.append(button, close);
+    return tab;
+  })));
+  const position = JSON.stringify([activeGroup, active, ids.indexOf(active)]);
+  if (position !== selectedTabPosition) {
+    selectedTabPosition = position;
+    requestAnimationFrame(() => {
+      const selectedTab = tabs.querySelector('.tab[data-active]');
+      if (!selectedTab || !tabs.clientWidth) return;
+      const viewport = tabs.getBoundingClientRect();
+      const bounds = selectedTab.getBoundingClientRect();
+      if (bounds.left < viewport.left) tabs.scrollLeft -= viewport.left - bounds.left + 8;
+      else if (bounds.right > viewport.right) tabs.scrollLeft += bounds.right - viewport.right + 8;
+    });
+  }
+  updateNavigation();
+}
+
+for (const id of ['tabs', 'group-list']) observeSessionScroll($(id));
+
+$('tabs').addEventListener('wheel', event => {
+  const tabs = event.currentTarget;
+  if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY) || tabs.scrollWidth <= tabs.clientWidth) return;
+  const scale = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+    : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? tabs.clientWidth : 1;
+  const previous = tabs.scrollLeft;
+  tabs.scrollLeft += event.deltaY * scale;
+  if (tabs.scrollLeft !== previous) event.preventDefault();
+}, {passive: false});
+
+function gridColumns(count) {
+  const terminal = $('terminal');
+  return automaticColumns(count, terminal.clientWidth, terminal.clientHeight);
+}
+
+function stackGrid() {
+  return !host && $('terminal').clientWidth < 600;
+}
+
+function setBounds(element, rect) {
+  for (const [index, property] of ['left', 'top', 'width', 'height'].entries()) {
+    element.style.setProperty('--pane-' + property, rect[index] * 100 + '%');
+  }
+}
+
+function drawGrid(layout, reuseDividers = false) {
+  const layer = $('grid-dividers');
+  const stacked = !!layout && stackGrid();
+  $('terminal').toggleAttribute('data-grid-stack', stacked);
+  layer.hidden = !layout || stacked;
+  if (layer.hidden) {
+    layer.replaceChildren();
+    if (stacked) {
+      for (const [index, id] of paneOrder(layout).entries()) panes.get(id).element.style.order = index;
+    }
+    return;
+  }
+  const {panes: bounds, dividers} = measureGrid(layout);
+  for (const [id, rect] of bounds) setBounds(panes.get(id).element, rect);
+  if (!reuseDividers) {
+    layer.replaceChildren(...dividers.map(divider => {
+      const handle = document.createElement('div');
+      handle.className = 'grid-divider';
+      handle.tabIndex = 0;
+      handle.setAttribute('role', 'separator');
+      handle.setAttribute('aria-label', 'Resize terminal panes');
+      handle.setAttribute('aria-orientation', divider.horizontal ? 'vertical' : 'horizontal');
+      handle.toggleAttribute('data-horizontal-layout', divider.horizontal);
+      handle.onpointerdown = event => {
+        if (event.button !== 0 || !connection.connected || !groupInfoLoaded) return;
+        event.preventDefault();
+        const terminal = $('terminal');
+        const bounds = layer.getBoundingClientRect();
+        dividerDrag = {
+          pointerId: event.pointerId, groupId: activeGroup, layout: gridLayout, divider,
+          extent: (divider.horizontal ? bounds.width : bounds.height) * divider.extent,
+          start: divider.horizontal ? event.clientX : event.clientY,
+        };
+        terminal.setPointerCapture(event.pointerId);
+      };
+      handle.onkeydown = event => {
+        if (!connection.connected || !groupInfoLoaded) return;
+        const keys = divider.horizontal ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+        if (!keys.includes(event.key)) return;
+        event.preventDefault();
+        commitGrid(resizeGrid(gridLayout, divider.path, divider.index, event.key === keys[0] ? -.05 : .05), {
+          refocusDivider: dividers.indexOf(divider),
+        });
+      };
+      return handle;
+    }));
+  }
+  for (const [index, divider] of dividers.entries()) {
+    const handle = layer.children[index];
+    setBounds(handle, divider.rect);
+    handle.setAttribute('aria-valuenow', String(Math.round(divider.position * 100)));
+  }
+}
+
+function commitGrid(root, options = {}) {
+  if (!connection.connected || !groupInfoLoaded || !root) return;
+  const snapshot = workspace.groupLayouts[activeGroup];
+  const layout = {
+    schemaVersion: 2, root,
+    hasUserLayout: !options.reset,
+    hasCustomStructure: !options.reset && (options.custom || !!snapshot?.layout?.hasCustomStructure),
+  };
+  workspace.groupLayouts[activeGroup] = {...snapshot, layout};
+  connection.command('group_layout_update', {groupId: activeGroup, layout, baseRevision: snapshot?.revision});
+  select(active);
+  if (options.refocusDivider !== undefined) $('grid-dividers').children[options.refocusDivider]?.focus();
+}
+
+function beginTerminalPage(id, {back = false} = {}) {
+  terminalPage?.cancel();
+  const from = panes.get(id).element;
+  const group = activeGroup;
+  const ids = sessionIds();
+  const index = ids.indexOf(id);
+  const width = from.clientWidth;
+  let preview;
+  let destination;
+  let offset = 0;
+  let direction = 0;
+  let timer;
+  let settling = false;
+
+  function reset(element) {
+    if (!element) return;
+    element.removeAttribute('data-terminal-preview');
+    element.style.removeProperty('transform');
+    element.style.removeProperty('transition');
+  }
+
+  function cancel() {
+    clearTimeout(timer);
+    reset(from);
+    reset(preview);
+    if (terminalPage === page) terminalPage = undefined;
+  }
+
+  function translate(element, x) {
+    element.style.transform = 'translate3d(' + x + 'px, 0, 0)';
+  }
+
+  const page = {
+    id, group, cancel,
+    uses: sessionId => id === sessionId || destination === sessionId,
+    get settling() { return settling; },
+    move(distance) {
+      if (terminalPage !== page || settling) return;
+      if (back) {
+        offset = Math.max(0, Math.min(width, distance));
+        translate(from, offset);
+        return;
+      }
+      const nextDirection = Math.sign(distance);
+      if (direction !== nextDirection) {
+        reset(preview);
+        direction = nextDirection;
+        destination = direction ? ids[index - direction] : undefined;
+        preview = panes.get(destination)?.element;
+        if (preview) {
+          preview.setAttribute('data-terminal-preview', '');
+          panes.get(destination).fit.fit();
+        }
+      }
+      offset = preview ? Math.max(-width, Math.min(width, distance)) : distance * 0.22;
+      translate(from, offset);
+      if (preview) translate(preview, offset - direction * width);
+    },
+    finish(commit) {
+      if (terminalPage !== page || settling) return;
+      settling = true;
+      const target = commit && preview ? destination : undefined;
+      const end = back && commit ? width : target ? direction * width : 0;
+      const duration = matchMedia('(prefers-reduced-motion: reduce)').matches || offset === end ? 0 : 220;
+      function settle() {
+        cancel();
+        if (active !== id || activeGroup !== group) return;
+        if (back && commit) {
+          returnToPhoneGroups();
+          return;
+        }
+        const current = sessionIds();
+        if (target && current[current.indexOf(id) - direction] === target) {
+          select(target);
+        }
+      }
+      if (!duration) {
+        settle();
+        return;
+      }
+      // Commit the drag position before applying the release transition.
+      from.getBoundingClientRect();
+      from.style.transition = 'transform ' + duration + 'ms cubic-bezier(.22,.8,.25,1)';
+      translate(from, end);
+      if (preview) {
+        preview.style.transition = from.style.transition;
+        translate(preview, end - direction * width);
+      }
+      timer = setTimeout(settle, duration);
+    },
+  };
+  return terminalPage = page;
+}
+
+async function copyTerminalText(text) {
+  if (invoke && mobileDevice) {
+    await invoke('voyager_copy_terminal_text', {text});
+    return true;
+  }
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return true;
+  }
+  const onCopy = event => {
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  document.addEventListener('copy', onCopy, true);
+  try {
+    return document.execCommand('copy');
+  } finally {
+    document.removeEventListener('copy', onCopy, true);
+  }
+}
+
+function select(id, focus = false) {
+  const ids = sessionIds();
+  active = ids.includes(id) ? id : ids[0];
+  const terminal = $('terminal');
+  const gridEnabled = !nativePhone && preferences.grid;
+  const grid = gridEnabled && ids.length > 0;
+  if (terminalPage && (grid || terminalPage.id !== active || terminalPage.group !== activeGroup)) {
+    terminalPage.cancel();
+  }
+  terminal.toggleAttribute('data-grid', grid);
+  $('grid-menu').hidden = !grid || ids.length < 2 || stackGrid();
+  $('grid-menu').disabled = !connection.connected || !groupInfoLoaded;
+  $('grid').setAttribute('aria-pressed', String(gridEnabled));
+  const gridAction = gridEnabled ? 'Switch to single view'
+    : stackGrid() ? 'Switch to stacked terminals' : 'Switch to multi-window grid';
+  $('grid').title = gridAction;
+  $('grid').setAttribute('aria-label', gridAction);
+  setIcon($('grid'), gridEnabled ? 'grid' : 'square');
+  const currentLayout = workspace.groupLayouts[activeGroup]?.layout;
+  gridColumnCount = gridColumns(ids.length);
+  const nextLayout = grid ? effectiveLayout(currentLayout, ids, gridColumnCount) : undefined;
+  const resizingThisGroup = dividerDrag?.groupId === activeGroup;
+  const movingThisGroup = draggedPane?.groupId === activeGroup;
+  // An acknowledgement can arrive while the next drag is already underway.
+  const keepDrag = nextLayout && !stackGrid() && (resizingThisGroup || movingThisGroup) &&
+    JSON.stringify(nextLayout) === JSON.stringify(gridLayout);
+  gridLayout = nextLayout;
+  if (!keepDrag) {
+    dividerDrag = undefined;
+    clearPaneDrag();
+  }
+  for (const [key, pane] of panes) {
+    const hidden = grid ? !ids.includes(key) : key !== active;
+    if (hidden && !pane.element.hidden) pane.cancelTouch?.();
+    pane.element.hidden = hidden;
+    pane.element.toggleAttribute('data-active', key === active);
+    pane.term.options.fontSize = grid ? Math.max(preferences.fontSize - 1.5, preferences.fontSize * 0.85) : preferences.fontSize;
+  }
+  if (!keepDrag) drawGrid(gridLayout);
+  $('empty').hidden = ids.length > 0;
+  updateEmpty();
+  if (endpointKey && groupInfoLoaded) writeStore('session:' + endpointKey, {id: active, group: activeGroup});
+  if (focus && active) {
+    const pane = panes.get(active);
+    if (grid && stackGrid()) pane.element.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    pane.term.focus();
+  }
+  updateTabs();
+  scheduleFit();
+}
+
+function scheduleFit() {
+  if (fitTask !== undefined) return;
+  fitTask = requestAnimationFrame(() => {
+    fitTask = undefined;
+    for (const [id, pane] of panes) {
+      if (pane.element.hidden) continue;
+      pane.fit.fit();
+      const size = pane.term.rows + 'x' + pane.term.cols;
+      if (!connection.connected || pane.size === size) continue;
+      pane.size = size;
+      connection.send(frame(Frame.resize, id, resize(pane.term.rows, pane.term.cols)));
+    }
+  });
+}
+
+function sendInput(id, data) {
+  if (!connection.connected || !panes.get(id)?.replay.ready) return;
+  const bytes = typeof data === 'string' ? encoder.encode(data) : data;
+  for (let offset = 0; offset < bytes.length; offset += INPUT_CHUNK) {
+    connection.send(frame(Frame.stdin, id, bytes.subarray(offset, offset + INPUT_CHUNK)));
+  }
+}
+
+function add(id) {
+  if (panes.has(id)) return;
+  const pane = mountTerminalPane({
+    container: $('terminal-panes'), id,
+    fontSize: preferences.fontSize, theme: root.dataset.theme,
+    keyboard: preferences.keyboard, nativeIOS, fixClaudeMascot: !host || hostClientMode,
+    onClose: () => closeSession(id),
+    onFocus: () => { if (id !== active) select(id); },
+    onToggleGrid: () => { active = id; $('grid').click(); },
+    onDragStart: (element, event) => {
+      if (!event.isPrimary || event.button !== 0 || event.target.closest('button') ||
+        gridLayout?.type !== 'split' || stackGrid() || !connection.connected || !groupInfoLoaded) return;
+      draggedPane = {source: element, groupId: activeGroup, pointerId: event.pointerId, x: event.clientX, y: event.clientY};
+    },
+    onInput: data => sendInput(id, data),
+    modifyInput: applyQuickModifiers,
+    onTitleChange: updateTabs,
+    onSync: fields => connection.command('sync', fields),
+  });
+  const {body, element, term, replay} = pane;
+  panes.set(id, pane);
+  if (!host && mobileDevice) {
+    pane.cancelTouch = mountTerminalTouch(body, term, {
+      enabled: () => id === active && !$('terminal').hasAttribute('data-grid') && !terminalPage?.settling,
+      copy: copyTerminalText,
+      beginPage: () => beginTerminalPage(id),
+      beginBack: nativePhone ? () => beginTerminalPage(id, {back: true}) : undefined,
+      backEdgeWidth: nativeAndroidPhone ? 44 : 24,
+    });
+  }
+  if (nativePhone) {
+    term.onScroll(() => {
+      if (element.hidden) return;
+      element.setAttribute('data-terminal-scrolling', '');
+      clearTimeout(pane.scrollbarTimer);
+      pane.scrollbarTimer = setTimeout(() => element.removeAttribute('data-terminal-scrolling'), 650);
+    });
+  }
+  replay.sync(streamMode);
+}
+
+function remove(id) {
+  const confirmation = $('close-session-dialog');
+  if (confirmation.dataset.sessionId === id) closeDialog(confirmation);
+  const pane = panes.get(id);
+  if (!pane) return;
+  if (terminalPage?.uses(id)) terminalPage.cancel();
+  pane.cancelTouch?.();
+  clearTimeout(pane.scrollbarTimer);
+  pane.term.dispose();
+  pane.element.remove();
+  panes.delete(id);
+}
+
+function receive(message) {
+  const {type, sessionId} = message;
+  if (type === 'folder_tree') {
+    receiveGroupFolders(message);
+    return;
+  }
+  if (sessionDialogTarget?.folderPicker && $('sessions-dialog').open &&
+      sessionDialogTarget.createRequest && message.requestId === sessionDialogTarget.createRequest.id) {
+    if (type === 'group_error') {
+      sessionDialogTarget.createRequest = null;
+      showGroupFolderStatus(message.message || 'Unable to create group.');
+      updateCreateGroupButton();
+      return;
+    }
+    if (type === 'session_created') closeDialog($('sessions-dialog'));
+  }
+  if (['vpn_config', 'endpoint_info', 'endpoint_probe_response'].includes(type)) {
+    vpn?.receive(message);
+    return;
+  }
+  if (typeof type === 'number' || type === 'session_sync') {
+    const pane = panes.get(message.id ?? sessionId);
+    if (pane && (type === Frame.snapshot || type === 'session_sync') && !pane.element.hidden) pane.fit.fit();
+    pane?.replay.receive(message);
+    return;
+  }
+  if (type === 'session_list' && Array.isArray(message.sessions)) {
+    streamMode = message.terminalStream === 2 ? 2 : 1;
+    const ids = new Set(message.sessions.filter(id => typeof id === 'string' && id));
+    const closedCurrent = nativePhone && panes.has(active) && !ids.has(active);
+    for (const [id, pane] of panes) {
+      if (!ids.has(id)) remove(id);
+      else if (!pane.replay.ready) pane.replay.sync(streamMode);
+    }
+    for (const id of ids) add(id);
+    const selection = ids.has(active) ? active : initialSelection?.id ?? message.activeSessionId;
+    if (selection) {
+      const group = groupFor(selection);
+      if (group) activeGroup = group.id;
+    }
+    select(selection);
+    if (closedCurrent && !$('groups-dialog').open) openPhoneGroups();
+  } else if (type === 'session_created' && typeof sessionId === 'string' && streamMode) {
+    add(sessionId);
+    select(sessionId, !nativePhone);
+  } else if (type === 'session_closed' && typeof sessionId === 'string') {
+    const closedCurrent = nativePhone && active === sessionId;
+    remove(sessionId);
+    select(active);
+    if (closedCurrent && !$('groups-dialog').open) openPhoneGroups();
+  } else if (type === 'group_sync') {
+    workspace.syncGroups(message);
+    const target = initialSelection && panes.has(initialSelection.id) ? initialSelection.id : active;
+    const groupId = groupFor(target)?.id ?? initialSelection?.group ?? activeGroup;
+    groupInfoLoaded = true;
+    initialSelection = undefined;
+    activeGroup = workspace.groups.some(group => group.id === groupId) ? groupId : workspace.groups[0].id;
+    select(target);
+  } else if (type === 'group_error' || type === 'error') {
+    status(type === 'group_error' ? 'Unable to update the terminal group' : 'The host returned a protocol error');
+  } else if (type === 'host_info' && typeof message.hostName === 'string' && message.hostName.trim()) {
+    $('product').textContent = message.hostName;
+  }
+}
+
+function openProfile(profile) {
+  currentProfile = profile;
+  const key = JSON.stringify([profile.mode, profile.address, profile.mode === 'relay' ? profile.code : '']);
+  if (endpointKey !== key) {
+    for (const id of panes.keys()) remove(id);
+    endpointKey = key;
+    initialSelection = readStore('session:' + key);
+    groupInfoLoaded = false;
+    active = initialSelection?.id;
+    activeGroup = defaultGroupId;
+    workspace.resetGroups();
+    streamMode = undefined;
+    select(active);
+  }
+  connection.connect(profile);
+}
+
+function applyTheme() {
+  const theme = themePreview ?? preferences.theme;
+  root.dataset.theme = theme === 'system' ? colorScheme.matches ? 'dark' : 'light' : theme;
+  if (nativeAndroid) {
+    invoke('system_appearance', {dark: root.dataset.theme === 'dark'}).catch(() => {});
+  }
+  if (host) setIcon($('cycle-theme'), {light: 'sun', dark: 'moon', system: 'monitor'}[theme] ?? 'sun');
+  if (nativePhone) {
+    const toggle = $('phone-theme-toggle');
+    const dark = root.dataset.theme === 'dark';
+    const action = dark ? 'Switch to light theme' : 'Switch to dark theme';
+    toggle.title = action;
+    toggle.setAttribute('aria-label', action);
+    setIcon(toggle, dark ? 'sun' : 'moon');
+  }
+  for (const {term} of panes.values()) term.options.theme = terminalTheme(root.dataset.theme);
+}
+
+function clearThemePreview() {
+  if (themePreview === undefined) return;
+  themePreview = undefined;
+  applyTheme();
+}
+
+function updateSidebar() {
+  const expanded = host && narrowWindow.matches ? narrowSidebarExpanded : preferences.sidebar;
+  root.dataset.sidebar = expanded ? 'expanded' : 'rail';
+  if (!host) return;
+  $('sidebar-toggle').setAttribute('aria-expanded', String(expanded));
+  const action = expanded ? 'Collapse sidebar' : 'Expand sidebar';
+  $('sidebar-toggle').setAttribute('aria-label', action);
+  $('sidebar-toggle').title = action;
+}
+
+function applyAppearance() {
+  applyTheme();
+  updateSidebar();
+  root.toggleAttribute('data-compact', preferences.compact);
+  $('quick-actions').hidden = !mobileDevice || !preferences.quick;
+  $('edit-quick-actions').hidden = host || !mobileDevice;
+  quickActionControls.setLayout(preferences.hiddenQuickActions, preferences.quickActionOrder);
+  $('quick-actions-setting').hidden = !mobileDevice;
+  $('command').hidden = !preferences.command;
+  $('keyboard').hidden = !preferences.keyboard;
+  for (const {term} of panes.values()) {
+    if (term.textarea) term.textarea.inputMode = preferences.keyboard ? 'none' : 'text';
+  }
+  select(active);
+}
+
+function setConnectionMode() {
+  const relay = $('mode').value === 'relay';
+  $('relay-fields').hidden = !relay;
+  $('lan-address-label').hidden = relay;
+  $('address').required = !relay;
+  $('relay-address').required = relay;
+  $('code').required = relay;
+  $('mode-lan').setAttribute('aria-pressed', String(!relay));
+  $('mode-relay').setAttribute('aria-pressed', String(relay));
+}
+
+function openDialog(dialog) {
+  if (dialog.hasAttribute('open')) return;
+  terminalPage?.cancel();
+  panes.get(active)?.cancelTouch?.();
+  if (nativePhone) {
+    if (document.activeElement?.matches('input, textarea, select, [contenteditable]')) {
+      document.activeElement.blur();
+    }
+    const title = dialog.id === 'settings-dialog' ? $('host-page-title') : dialog.querySelector('h2');
+    if (title) {
+      for (const element of dialog.querySelectorAll('[autofocus]')) element.removeAttribute('autofocus');
+      title.tabIndex = -1;
+      title.setAttribute('autofocus', '');
+    }
+  }
+  if (typeof dialog.showModal === 'function') {
+    dialog.showModal();
+  } else {
+    dialog.setAttribute('open', '');
+    dialog.dataset.fallback = '';
+    dialog.setAttribute('role', 'dialog');
+    const initialFocus = dialog.querySelector('[autofocus]') ?? dialog.querySelector('input, select, button');
+    initialFocus?.focus();
+  }
+}
+
+function closeDialog(dialog) {
+  if (!dialog.hasAttribute('open')) return;
+  if (typeof dialog.close === 'function') dialog.close();
+  else dialog.removeAttribute('open');
+}
+
+function closeSettings() {
+  if (settingsWindow) return invoke('host_close_settings_window');
+  clearThemePreview();
+  closeDialog($('settings-dialog'));
+}
+
+$('settings-dialog').addEventListener('close', clearThemePreview);
+
+function notifySettings(update) {
+  return invoke('host_settings_window_changed', {update});
+}
+
+document.querySelectorAll('[data-close]').forEach(button => {
+  button.onclick = () => {
+    const dialog = button.closest('dialog');
+    if (dialog.id === 'settings-dialog') return closeSettings();
+    closeDialog(dialog);
+  };
+});
+document.querySelectorAll('[data-icon]').forEach(element => setIcon(element, element.dataset.icon));
+for (const dialog of document.querySelectorAll('.drawer, .status-dialog, #grid-options')) {
+  dialog.addEventListener('click', event => {
+    if (event.target !== dialog) return;
+    const bounds = dialog.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) closeDialog(dialog);
+  });
+}
+
+$('mode').onchange = setConnectionMode;
+$('address').value = defaultLan;
+$('relay-address').value = DEFAULT_RELAY;
+for (const mode of ['lan', 'relay']) $('mode-' + mode).onclick = () => {
+  $('mode').value = mode;
+  setConnectionMode();
+};
+function disconnect() {
+  if (nativePhone) writeStore('connection-paused', true);
+  connection.disconnect();
+  for (const id of panes.keys()) remove(id);
+  closeDialog($('connection-dialog'));
+  $('product').textContent = host ? 'Horizon' : 'Voyager';
+  status('Disconnected');
+  select(undefined);
+}
+
+function triggerConnect() {
+  closeDialog($('connection-dialog'));
+  if (connection.connected || root.dataset.connection === 'pending') {
+    disconnect();
+  } else if ($('connect').checkValidity()) {
+    $('connect').requestSubmit();
+  } else {
+    openSettings(host ? undefined : 'connection');
+  }
+}
+
+for (const id of ['connection-button', 'empty-connect', 'status-connect', 'phone-connection-action']) $(id).onclick = triggerConnect;
+$('cancel-connection').onclick = disconnect;
+$('connection-info').onclick = () => {
+  if (nativePhone) return openSettings('connection');
+  $('connection-target').textContent = currentProfile?.mode === 'relay'
+    ? 'Session ' + (currentProfile.code || '—')
+    : currentProfile?.address || 'Direct Local Network (LAN)';
+  $('status-connect').hidden = nativePhone;
+  openDialog($('connection-dialog'));
+};
+$('paste-code').onclick = async () => {
+  try {
+    const text = await navigator.clipboard.readText();
+    $('code').value = text.replace(/[^a-z\d]/gi, '').toUpperCase().slice(0, 6);
+  } catch {
+    $('code').focus();
+  }
+};
+for (const id of ['empty-settings', 'connection-config']) $(id).onclick = () => {
+  closeDialog($('connection-dialog'));
+  openSettings(host ? undefined : 'connection');
+};
+
+$('connect').onsubmit = async event => {
+  event.preventDefault();
+  const mode = $('mode').value;
+  const profile = {
+    mode,
+    address: $(mode === 'relay' ? 'relay-address' : 'address').value.trim(),
+    code: $('code').value.trim(),
+    token: $('token').value,
+    deviceName: $('device-name').value.trim(),
+    deviceType: deviceType(),
+  };
+  try {
+    if (profile.mode === 'relay') {
+      const origin = new URL(profile.address).origin;
+      if (invoke && !host) {
+        const credentials = await invoke('voyager_load_relay_credentials', {relay: profile.address});
+        profile.deviceKey = credentials.deviceKey;
+        profile.publicKey = credentials.publicKey;
+        profile.token ||= credentials.token;
+      } else {
+        const credentials = localRelayCredentials(origin);
+        profile.deviceKey = credentials?.deviceKey;
+        profile.publicKey = credentials?.publicKey;
+        profile.token ||= credentials?.token;
+      }
+    }
+    if (settingsWindow) await notifySettings({type: 'connect', profile});
+    else openProfile(profile);
+    if (nativePhone) writeStore('connection-paused', false);
+    const {token, deviceKey, publicKey, ...saved} = profile;
+    writeStore('profile', saved);
+    await closeSettings();
+    $('connection-error').textContent = '';
+    $('token').value = '';
+  } catch (error) {
+    $('connection-error').textContent = error instanceof Error ? error.message : 'Unable to load the connection';
+  }
+};
+
+function saveAppearance() {
+  writeStore('appearance', preferences);
+  applyAppearance();
+  if (settingsWindow) return notifySettings({type: 'appearance', appearance: preferences}).catch(() => {});
+}
+
+function openPhoneGroups(query = '', scrollTop = 0) {
+  $('group-search').value = query;
+  openDialog($('groups-dialog'));
+  updateNavigation();
+  $('group-list').scrollTop = scrollTop;
+}
+
+function returnToPhoneGroups() {
+  openPhoneGroups(phoneSessionOrigin?.query, phoneSessionOrigin?.scrollTop);
+}
+
+if (nativeAndroidPhone) {
+  window.addEventListener('voyager-android-back', event => {
+    const overlays = document.querySelectorAll('dialog[open]:not(#groups-dialog)');
+    const top = overlays[overlays.length - 1];
+    if (top) {
+      event.preventDefault();
+      if (top === $('settings-dialog')) closeSettings();
+      else closeDialog(top);
+    } else if (active && !$('groups-dialog').open) {
+      event.preventDefault();
+      returnToPhoneGroups();
+    }
+  });
+}
+
+$('groups-button').onclick = () => openDialog($('groups-dialog'));
+$('phone-groups-entry').onclick = () => {
+  if (nativePhone) returnToPhoneGroups();
+  else openDialog($('groups-dialog'));
+};
+$('phone-create').onclick = () => $('new-group').click();
+$('groups-dialog').addEventListener('cancel', event => {
+  if (nativePhone) event.preventDefault();
+});
+async function openRequestedGroups() {
+  if (await invoke('voyager_take_groups_request')) openPhoneGroups();
+}
+$('group-search').oninput = updateNavigation;
+function setSidebarExpanded(expanded) {
+  if (narrowWindow.matches) {
+    narrowSidebarExpanded = expanded;
+    updateSidebar();
+  } else {
+    preferences.sidebar = expanded;
+    saveAppearance();
+  }
+}
+function onWindowWidthChange() {
+  narrowSidebarExpanded = false;
+  if (host) updateSidebar();
+}
+if (narrowWindow.addEventListener) narrowWindow.addEventListener('change', onWindowWidthChange);
+else narrowWindow.addListener(onWindowWidthChange);
+function cycleTheme() {
+  const modes = ['light', 'dark', 'system'];
+  preferences.theme = modes[(modes.indexOf(preferences.theme) + 1) % modes.length];
+  saveAppearance();
+}
+$('phone-theme-toggle').onpointerdown = event => event.preventDefault();
+$('phone-theme-toggle').onclick = () => {
+  preferences.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  saveAppearance();
+};
+$('focus-mode').onclick = () => {
+  const focused = root.toggleAttribute('data-focus');
+  const label = focused ? 'Restore terminal viewport' : 'Maximize terminal viewport';
+  setIcon($('focus-mode'), focused ? 'exitFull' : 'full');
+  $('focus-mode').setAttribute('aria-label', label);
+  $('focus-mode').setAttribute('aria-pressed', String(focused));
+  $('focus-mode').title = label;
+  if (nativeIOS) closeDialog($('groups-dialog'));
+};
+document.addEventListener('keydown', event => {
+  if (draggedPane?.started && event.key === 'Escape') {
+    clearPaneDrag();
+    return;
+  }
+  if (settingsWindow && event.key === 'Escape') {
+    closeSettings();
+    return;
+  }
+  if (!(desktopMac ? event.metaKey : event.ctrlKey) || event.altKey) return;
+  const key = event.key.toLowerCase();
+  const control = event.shiftKey
+    ? (key === 'm' && !nativePhone ? 'grid' : undefined)
+    : (host ? {b: 'sidebar-toggle', ',': 'host-settings-button', t: 'new'}[key] : undefined);
+  if (!control || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  $(control).click();
+});
+$('new').onclick = () => connection.command('create', {groupId: activeGroup});
+$('empty-new').onclick = () => $('new').click();
+$('new-compact').onclick = () => {
+  if (nativeIOS) closeDialog($('groups-dialog'));
+  $('new').click();
+};
+$('new-group').onclick = async () => {
+  if (!connection.connected || choosingGroupDirectory) return;
+  if (!nativePhone) closeDialog($('groups-dialog'));
+  if (host && !hostClientMode && desktopMac) {
+    choosingGroupDirectory = true;
+    try {
+      const path = await invoke('host_choose_folder', {remember: false});
+      if (!path || !connection.connected) return;
+      openSessionDialog('create');
+      const name = $('group-name');
+      name.value = folderName(path);
+      name.select();
+    } catch (error) {
+      status('Unable to choose folder: ' + error);
+    } finally {
+      choosingGroupDirectory = false;
+    }
+    return;
+  }
+  openSessionDialog('create');
+};
+$('grid').onclick = () => {
+  if (nativePhone) return;
+  preferences.grid = !preferences.grid;
+  writeStore('appearance', preferences);
+  select(active, true);
+};
+function showGridOptions(event) {
+  if ($('grid-menu').hidden || $('grid-menu').disabled) return;
+  event.preventDefault();
+  const bounds = $('grid-menu').getBoundingClientRect();
+  $('grid-options').style.top = bounds.bottom + 4 + 'px';
+  openDialog($('grid-options'));
+}
+$('grid').oncontextmenu = $('grid-menu').onclick = showGridOptions;
+$('reset-grid').onclick = () => {
+  closeDialog($('grid-options'));
+  const ids = sessionIds();
+  if (gridLayout) commitGrid(fallbackLayout(ids, gridColumns(ids.length)), {reset: true});
+};
+$('equalize-grid').onclick = () => {
+  closeDialog($('grid-options'));
+  if (gridLayout) commitGrid(equalizeGrid(gridLayout));
+};
+const terminalElement = $('terminal');
+terminalElement.onpointermove = event => {
+  const drag = dividerDrag;
+  if (!drag || drag.pointerId !== event.pointerId || activeGroup !== drag.groupId || !gridLayout) return;
+  const coordinate = drag.divider.horizontal ? event.clientX : event.clientY;
+  if (Math.abs(coordinate - drag.start) < 1 && !drag.next) return;
+  drag.next = resizeGrid(drag.layout, drag.divider.path, drag.divider.index, (coordinate - drag.start) / Math.max(1, drag.extent));
+  drawGrid(drag.next, true);
+  scheduleFit();
+};
+const endDividerDrag = (event, commit) => {
+  const drag = dividerDrag;
+  if (!drag || drag.pointerId !== event.pointerId) return;
+  dividerDrag = undefined;
+  if (commit && drag.next && gridLayout && activeGroup === drag.groupId) commitGrid(drag.next);
+  else drawGrid(gridLayout);
+};
+terminalElement.onpointerup = event => endDividerDrag(event, true);
+terminalElement.onpointercancel = event => endDividerDrag(event, false);
+
+function clearPaneDrag() {
+  if (!draggedPane) return;
+  const {source, target, pointerId} = draggedPane;
+  draggedPane = undefined;
+  delete source.dataset.movingPane;
+  if (target) delete target.dataset.dropSide;
+  delete terminalElement.dataset.reordering;
+  if (terminalElement.hasPointerCapture(pointerId)) terminalElement.releasePointerCapture(pointerId);
+}
+
+document.addEventListener('pointermove', event => {
+  const drag = draggedPane;
+  if (!drag || drag.pointerId !== event.pointerId) return;
+  if (!drag.started) {
+    if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+    drag.started = true;
+    drag.source.dataset.movingPane = '';
+    terminalElement.dataset.reordering = '';
+    terminalElement.setPointerCapture(event.pointerId);
+  }
+  const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('.pane');
+  if (drag.target && target !== drag.target) delete drag.target.dataset.dropSide;
+  drag.target = target && target !== drag.source && terminalElement.contains(target) ? target : undefined;
+  if (drag.target) {
+    drag.target.dataset.dropSide = dropSide(drag.target.getBoundingClientRect(), event.clientX, event.clientY);
+  }
+});
+
+document.addEventListener('pointerup', event => {
+  const drag = draggedPane;
+  if (!drag || drag.pointerId !== event.pointerId) return;
+  const target = drag.target?.dataset.sessionId;
+  const side = drag.target?.dataset.dropSide;
+  clearPaneDrag();
+  if (target && gridLayout) commitGrid(movePane(gridLayout, drag.source.dataset.sessionId, target, side), {custom: true});
+});
+
+document.addEventListener('pointercancel', event => {
+  if (draggedPane?.pointerId === event.pointerId) clearPaneDrag();
+});
+terminalElement.addEventListener('lostpointercapture', event => {
+  if (event.target !== terminalElement) return;
+  if (draggedPane?.pointerId === event.pointerId) clearPaneDrag();
+  endDividerDrag(event, false);
+});
+
+function openSessionDialog(mode, groupId = activeGroup, sessionId = active) {
+  if (!connection.connected) return;
+  if (!nativePhone) closeDialog($('groups-dialog'));
+  const creating = mode === 'create';
+  const folderPicker = creating && (!host || hostClientMode);
+  sessionDialogTarget = {mode, groupId, sessionId, folderPicker};
+  $('group-folder-picker').hidden = !folderPicker;
+  $('group-folder-heading').toggleAttribute('autofocus', folderPicker);
+  const form = $('sessions-form');
+  form.dataset.mode = mode;
+  form.querySelector('h2').textContent = {
+    create: 'New group', group: 'Manage group', session: 'Manage terminal',
+  }[mode];
+  form.querySelector('[value="delete-group"]').disabled = groupId === defaultGroupId;
+  $('session-name').value = sessionId ? (workspace.sessionName(sessionId) || '') : '';
+  $('group-name').value = creating ? '' : workspace.groups.find(group => group.id === groupId)?.name ?? '';
+  $('move-group').replaceChildren(...workspace.groups.map(group => option(group.id, group.name)));
+  $('move-group').value = groupId;
+  updateCreateGroupButton();
+  openDialog($('sessions-dialog'));
+  if (folderPicker) loadGroupFolders(null);
+  else if (!nativePhone && (creating || mode === 'group')) $('group-name').focus();
+}
+
+const createGroupButton = $('sessions-form').querySelector('[value="create-group"]');
+const groupFolderPrompt = $('group-folder-heading').textContent;
+
+function updateCreateGroupButton() {
+  const {folderPicker, selectedFolder, createRequest} = sessionDialogTarget;
+  createGroupButton.disabled = folderPicker &&
+    (!selectedFolder || Boolean(createRequest) || !$('group-name').value.trim());
+}
+
+function showGroupFolderStatus(message) {
+  const status = $('group-folder-status');
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+function groupDialogRequest(kind, onTimeout) {
+  const target = sessionDialogTarget;
+  const request = {id: hex(crypto.getRandomValues(new Uint8Array(16)))};
+  target[kind] = request;
+  setTimeout(() => {
+    if (sessionDialogTarget !== target || target[kind] !== request || !$('sessions-dialog').open) return;
+    target[kind] = null;
+    onTimeout();
+  }, 8000);
+  return request;
+}
+
+function loadGroupFolders(folder) {
+  const target = sessionDialogTarget;
+  if (target.createRequest) return;
+  target.selectedFolder = null;
+  const scroll = $('group-folder-scroll');
+  const heading = $('group-folder-heading');
+  if (scroll.contains(document.activeElement)) heading.focus();
+  const up = $('group-folder-up');
+  up.hidden = !folder;
+  up.onclick = () => loadGroupFolders(folder.path.length
+    ? {root: folder.root, path: folder.path.slice(0, -1)}
+    : null);
+  heading.textContent = folder ? [folderName(folder.root), ...folder.path].join(' / ') : groupFolderPrompt;
+  heading.title = folder ? folder.root + folder.path.map(name => '/' + name).join('') : '';
+  $('group-folder-entries').replaceChildren();
+  scroll.scrollTop = 0;
+  showGroupFolderStatus('Loading folders…');
+  updateCreateGroupButton();
+  const request = groupDialogRequest('folderRequest', () => {
+    groupFolderLoadFailed(folder, 'Horizon did not respond. Check that Horizon is connected and up to date.');
+  });
+  request.folder = folder;
+  connection.command('folder_tree', {requestId: request.id, ...(folder && {folder})});
+}
+
+function groupFolderRow(name, action, path) {
+  const item = document.createElement('li');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = name;
+  button.onclick = action;
+  if (path && path !== name) {
+    const location = document.createElement('small');
+    location.textContent = path;
+    button.append(location);
+  }
+  item.append(button);
+  return item;
+}
+
+function groupFolderLoadFailed(folder, message) {
+  showGroupFolderStatus(message);
+  $('group-folder-entries').replaceChildren(groupFolderRow('Retry', () => loadGroupFolders(folder)));
+}
+
+function receiveGroupFolders(message) {
+  const target = sessionDialogTarget;
+  const request = target?.folderRequest;
+  if (!request || request.id !== message.requestId || !$('sessions-dialog').open) return;
+  target.folderRequest = null;
+  const {folder} = request;
+  if (!Array.isArray(message.entries)) {
+    groupFolderLoadFailed(folder, message.error || 'Unable to load folders.');
+    return;
+  }
+  target.selectedFolder = folder;
+  const name = $('group-name');
+  if (folder) {
+    const suggestion = (folder.path[folder.path.length - 1] ?? folderName(folder.root)).slice(0, name.maxLength);
+    if (!name.value.trim() || name.value === target.suggestedName) name.value = suggestion;
+    target.suggestedName = suggestion;
+  }
+  const entries = message.entries.filter(entry => typeof entry?.name === 'string' &&
+    (folder || typeof entry.root === 'string'));
+  const rootCounts = new Map();
+  if (!folder) {
+    for (const {name} of entries) rootCounts.set(name, (rootCounts.get(name) ?? 0) + 1);
+  }
+  const rows = document.createDocumentFragment();
+  for (const entry of entries) {
+    const selection = folder
+      ? {root: folder.root, path: [...folder.path, entry.name]}
+      : {root: entry.root, path: []};
+    const path = rootCounts.get(entry.name) > 1 ? entry.root : undefined;
+    rows.append(groupFolderRow(entry.name, () => loadGroupFolders(selection), path));
+  }
+  $('group-folder-entries').replaceChildren(rows);
+  showGroupFolderStatus(entries.length ? '' : folder ? 'No subfolders' : 'Allow a folder in Horizon Settings → Files, then reload.');
+  if (!folder && !entries.length) {
+    $('group-folder-entries').append(groupFolderRow('Reload folders', () => loadGroupFolders(null)));
+  }
+  updateCreateGroupButton();
+}
+
+$('group-name').addEventListener('input', updateCreateGroupButton);
+$('sessions-form').onsubmit = event => {
+  event.preventDefault();
+  const action = event.submitter?.value || 'save';
+  const {mode, groupId, sessionId} = sessionDialogTarget;
+  const name = $('group-name').value.trim();
+  if (mode === 'create' && sessionDialogTarget.folderPicker) {
+    const {selectedFolder, createRequest} = sessionDialogTarget;
+    if (!name || !selectedFolder || createRequest || !connection.connected) return;
+    const request = groupDialogRequest('createRequest', () => {
+      showGroupFolderStatus('Horizon did not confirm creation. Check the group list before trying again.');
+      updateCreateGroupButton();
+    });
+    showGroupFolderStatus('Creating group…');
+    updateCreateGroupButton();
+    connection.command('group_create', {name, folder: selectedFolder, requestId: request.id});
+    return;
+  }
+  closeDialog($('sessions-dialog'));
+  if (mode === 'create') {
+    if (name) connection.command('group_create', {name});
+    return;
+  }
+  switch (action) {
+    case 'delete-group':
+      if (mode !== 'session' && groupId !== defaultGroupId && confirm('Delete this group? Its terminals will move to Default.')) {
+        connection.command('group_delete', {groupId});
+      }
+      break;
+    case 'close-session':
+      if (mode !== 'group' && sessionId) closeSession(sessionId);
+      break;
+    case 'save':
+      if (mode !== 'group' && panes.has(sessionId)) {
+        connection.command('session_rename', {sessionId, name: $('session-name').value.trim()});
+        const destination = $('move-group').value;
+        if (destination && destination !== groupId) connection.command('group_move_session', {sessionId, groupId: destination});
+      }
+      if (mode !== 'session' && name && name !== workspace.groups.find(group => group.id === groupId)?.name) {
+        connection.command('group_rename', {groupId, name});
+      }
+  }
+};
+
+$('command').onsubmit = event => {
+  event.preventDefault();
+  const text = $('command-text');
+  if (!active || !panes.get(active).replay.ready) return;
+  if (text.value) panes.get(active).term.paste(text.value);
+  sendInput(active, '\r');
+  text.value = '';
+  if (!nativePhone) panes.get(active).term.focus();
+};
+const sendActiveInput = text => {
+  if (!active) return;
+  panes.get(active)?.resetInput?.();
+  sendInput(active, text);
+};
+const pasteActiveInput = text => {
+  const pane = panes.get(active);
+  pane?.resetInput?.();
+  pane?.term.paste(text);
+};
+const quickActionControls = mountQuickActions($('quick-actions'), () => panes.get(active)?.term, sendActiveInput, pasteActiveInput, {
+  preview: $('quick-actions-preview-keys'),
+  previewEmpty: $('quick-actions-preview-empty'),
+  shown: $('shown-quick-actions'),
+  shownEmpty: $('shown-quick-actions-empty'),
+  hidden: $('hidden-quick-actions'),
+  hiddenEmpty: $('hidden-quick-actions-empty'),
+  onVisibilityChange(id, visible) {
+    const hidden = new Set(preferences.hiddenQuickActions);
+    if (visible) hidden.delete(id);
+    else hidden.add(id);
+    saveQuickActionLayout([...hidden], preferences.quickActionOrder);
+  },
+  onOrderChange(order) {
+    saveQuickActionLayout(preferences.hiddenQuickActions, order);
+  },
+});
+const {applyModifiers: applyQuickModifiers} = quickActionControls;
+
+function saveQuickActionLayout(hidden, order) {
+  preferences.hiddenQuickActions = hidden;
+  preferences.quickActionOrder = order;
+  writeStore('appearance', preferences);
+  quickActionControls.setLayout(hidden, order);
+}
+
+$('edit-quick-actions').onclick = () => openDialog($('quick-actions-dialog'));
+$('restore-quick-actions').onclick = () => saveQuickActionLayout(defaults.hiddenQuickActions, defaults.quickActionOrder);
+mountKeyboard($('keyboard'), text => sendActiveInput(applyQuickModifiers(text)),
+  () => panes.get(active)?.term.modes.applicationCursorKeysMode,
+  () => panes.get(active)?.term.scrollToBottom());
+function updateSettingsPage() {
+  const mode = host ? hostSettingsMode : 'client';
+  const client = mode === 'client';
+  const section = hostSettingsSections[mode];
+  const showConnection = client && section === 'connection';
+  const showVpn = !host && showConnection && !!vpn;
+  $('connect').hidden = !showConnection;
+  $('settings-form').hidden = showConnection && !showVpn;
+  if (host) $('host-settings').hidden = client || hostClientMode;
+  $('host-page-heading').hidden = false;
+  $('host-page-save').hidden = showConnection;
+  $('save-connection').hidden = !showConnection;
+  $('voyager-vpn-setting').hidden = !showVpn;
+  $('appearance-settings').hidden = section !== 'appearance';
+  $('input-settings').hidden = section !== 'terminal';
+  for (const button of document.querySelectorAll('[data-host-mode]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.hostMode === hostSettingsMode));
+  }
+  for (const pages of document.querySelectorAll('[data-host-pages]')) {
+    pages.hidden = pages.dataset.hostPages !== mode;
+    for (const button of pages.querySelectorAll('[data-host-section]')) {
+      const current = !pages.hidden && button.dataset.hostSection === section;
+      button.setAttribute('aria-current', String(current));
+      if (current) $('host-page-title').textContent = button.querySelector('span').textContent;
+    }
+  }
+  for (const card of document.querySelectorAll('[data-host-card]')) card.hidden = card.dataset.hostCard !== section;
+  $('settings-content').scrollTop = 0;
+}
+
+for (const button of document.querySelectorAll('[data-host-mode]')) button.onclick = () => {
+  hostSettingsMode = button.dataset.hostMode;
+  updateSettingsPage();
+};
+for (const button of document.querySelectorAll('[data-host-section]')) button.onclick = () => {
+  hostSettingsSections[host ? hostSettingsMode : 'client'] = button.dataset.hostSection;
+  updateSettingsPage();
+};
+function updateThemeChoices() {
+  for (const button of document.querySelectorAll('[data-theme-choice]')) button.setAttribute('aria-pressed', String(button.dataset.themeChoice === $('theme').value));
+}
+
+const fontSizeInput = $('font-size');
+const fontSizeRange = $('font-size-range');
+const isFontSize = value => Number.isFinite(value) && value > 0;
+
+fontSizeInput.oninput = () => {
+  if (isFontSize(fontSizeInput.valueAsNumber)) fontSizeRange.value = fontSizeInput.value;
+};
+fontSizeInput.onchange = () => {
+  if (!isFontSize(fontSizeInput.valueAsNumber)) fontSizeInput.value = preferences.fontSize;
+  fontSizeInput.oninput();
+};
+fontSizeRange.oninput = fontSizeRange.onclick = () => {
+  fontSizeInput.value = fontSizeRange.value;
+};
+
+$('theme').onchange = () => {
+  updateThemeChoices();
+  themePreview = $('theme').value;
+  applyTheme();
+  if (settingsWindow) notifySettings({type: 'themePreview', theme: themePreview}).catch(() => {});
+};
+for (const button of document.querySelectorAll('[data-theme-choice]')) button.onclick = () => {
+  $('theme').value = button.dataset.themeChoice;
+  $('theme').onchange();
+};
+$('command-setting').onchange = $('keyboard-setting').onchange = $('quick-setting').onchange = () => {
+  if (host && !hostClientMode) return;
+  preferences.command = $('command-setting').checked;
+  preferences.keyboard = $('keyboard-setting').checked;
+  preferences.quick = $('quick-setting').checked;
+  saveAppearance();
+};
+$('compact-setting').onchange = () => {
+  preferences.compact = $('compact-setting').checked;
+  saveAppearance();
+};
+$('voyager-vpn').onchange = () => {
+  preferences.vpn = $('voyager-vpn').checked;
+  if (!preferences.vpn) vpn?.stop();
+  else if (authorizedProfile) vpn?.prepare(authorizedProfile);
+  saveAppearance();
+};
+colorScheme.addEventListener?.('change', () => {
+  if ((themePreview ?? preferences.theme) === 'system') applyTheme();
+});
+function selectSettingsPage(page) {
+  if (host && page === 'network') {
+    hostSettingsMode = 'server';
+    hostSettingsSections.server = page;
+  }
+  if (!host && page === 'connection') hostSettingsSections.client = page;
+  updateSettingsPage();
+}
+
+async function openSettings(page) {
+  if (host && !settingsWindow && nativeEvents) {
+    try {
+      await invoke('host_open_settings_window', {page});
+      return;
+    } catch (error) {
+      status(String(error));
+      return;
+    }
+  }
+  fontSizeInput.value = preferences.fontSize;
+  fontSizeRange.value = preferences.fontSize;
+  $('theme').value = preferences.theme;
+  updateThemeChoices();
+  $('quick-setting').checked = preferences.quick;
+  $('command-setting').checked = preferences.command;
+  $('keyboard-setting').checked = preferences.keyboard;
+  $('compact-setting').checked = preferences.compact;
+  $('voyager-vpn').checked = preferences.vpn;
+  selectSettingsPage(page);
+  if (settingsWindow) $('settings-dialog').setAttribute('open', '');
+  else openDialog($('settings-dialog'));
+  if (host && !hostClientMode) await horizonUI.loadSettings();
+}
+$('settings-button').onclick = () => openSettings();
+$('settings-form').onsubmit = async event => {
+  event.preventDefault();
+  try {
+    if (host && !hostClientMode) await horizonUI.saveSettings();
+    if (isFontSize(fontSizeInput.valueAsNumber)) preferences.fontSize = fontSizeInput.valueAsNumber;
+    preferences.theme = $('theme').value;
+    themePreview = undefined;
+    preferences.quick = $('quick-setting').checked;
+    preferences.command = $('command-setting').checked;
+    preferences.keyboard = $('keyboard-setting').checked;
+    await saveAppearance();
+    await closeSettings();
+  } catch {
+    if (host) $('host-info').textContent = 'Unable to save Horizon settings';
+    else status('Unable to save settings');
+  }
+};
+
+function terminalResized() {
+  if (gridLayout && (gridColumnCount !== gridColumns(sessionIds().length) || $('terminal').hasAttribute('data-grid-stack') !== stackGrid())) select(active);
+  else scheduleFit();
+}
+if ('ResizeObserver' in window) new ResizeObserver(terminalResized).observe($('terminal'));
+else window.addEventListener('resize', terminalResized);
+
+function handleSettings({payload}) {
+  switch (payload.type) {
+    case 'themePreview':
+      if (['light', 'dark', 'system'].includes(payload.theme)) {
+        themePreview = payload.theme;
+        applyTheme();
+      }
+      break;
+    case 'closed':
+      clearThemePreview();
+      break;
+    case 'appearance':
+      for (const key of Object.keys(defaults)) {
+        if (typeof payload.appearance?.[key] === typeof defaults[key]) preferences[key] = payload.appearance[key];
+      }
+      writeStore('appearance', preferences);
+      applyAppearance();
+      break;
+    case 'saved':
+      status('Host settings saved · restart Horizon daemon to apply');
+      break;
+    case 'restart':
+      horizonUI.restartHost();
+      break;
+    case 'connect':
+      try {
+        openProfile(payload.profile);
+        hostClientMode = true;
+      } catch (error) {
+        status(String(error));
+      }
+      break;
+    case 'openFolder':
+      horizonUI.openFolderSession(payload.path).catch(error => status(String(error)));
+  }
+}
+
+function setProfileFields(profile) {
+  if (!profile) return;
+  $('mode').value = profile.mode;
+  setConnectionMode();
+  if (profile.address) $(profile.mode === 'relay' ? 'relay-address' : 'address').value = profile.address;
+  $('code').value = profile.code || '';
+  $('device-name').value = profile.deviceName || 'Voyager';
+}
+
+async function start() {
+  await document.fonts?.load('13px "JetBrains Mono"').catch(() => {});
+  const name = invoke ? await invoke('product') : 'Voyager';
+  host = import.meta.env.MODE === 'horizon' && name === 'Horizon';
+  const hostProfile = host ? await invoke('host_client_profile') : null;
+  hostClientMode = !!hostProfile;
+  root.dataset.product = host ? 'horizon' : 'voyager';
+  root.toggleAttribute('data-mac', desktopMac);
+  if (import.meta.env.MODE === 'horizon' && host) {
+    const {mountHorizonControls} = await import('../../horizon/ui/main.js');
+    horizonUI = mountHorizonControls({
+      $, invoke, connection, desktopMac, settingsWindow,
+      isClientMode: () => hostClientMode, profileAddress: () => currentProfile?.address,
+      groupId: () => activeGroup, openDialog, closeDialog, openSettings, closeSettings, notifySettings,
+      iconButton, folderName, status, openProfile,
+    });
+    $('host-sidebar').hidden = false;
+    $('sidebar-toggle').onclick = () => setSidebarExpanded(root.dataset.sidebar !== 'expanded');
+    $('cycle-theme').onclick = cycleTheme;
+    $('rail-new-group').onclick = $('new-group').onclick;
+    $('host-settings-button').onclick = () => openSettings();
+    $('host-sidebar').insertBefore($('group-navigation'), $('host-sidebar').querySelector('footer'));
+    $('host-appearance-description').hidden = false;
+    $('host-theme-label').hidden = false;
+    document.querySelector('[data-theme-choice="system"]').lastChild.textContent = 'Auto';
+    hostSettingsMode = hostClientMode ? 'client' : 'server';
+  }
+  else {
+    mountVoyagerView({$, root, nativeIOS, nativePhone, nativeIPhone, openPhoneGroups, openRequestedGroups});
+  }
+  $('host-settings-nav').hidden = false;
+  updateSettingsPage();
+  $('product').textContent = document.title = name;
+  applyAppearance();
+  if (settingsWindow) {
+    document.title = 'Horizon Settings';
+    setProfileFields(readStore('profile') ?? hostProfile);
+    if (nativeEvents) {
+      await nativeEvents.listen('horizon-settings-page', ({payload}) => selectSettingsPage(payload));
+    }
+    await openSettings(window.__BLACKHOLE_SETTINGS_PAGE);
+    return;
+  }
+  if (host && nativeEvents) await nativeEvents.listen('horizon-settings', handleSettings);
+  if (host && !hostClientMode) {
+    $('host-settings').hidden = false;
+    await horizonUI.startHost();
+    setInterval(horizonUI.pollPairing, 1800);
+  } else {
+    if (!host && invoke && await invoke('voyager_vpn_supported')) {
+      vpn = new WireGuard({invoke, connection});
+      updateSettingsPage();
+    }
+    $('connection-button').hidden = nativePhone;
+    if (nativePhone) setIcon($('save-connection'), 'save');
+    status('Disconnected');
+    const saved = readStore('profile') ?? hostProfile;
+    if (saved) {
+      currentProfile = saved;
+      setProfileFields(saved);
+      updateEmpty();
+      if (!saved.address || (nativePhone && readStore('connection-paused'))) return;
+      if (saved.mode === 'lan') openProfile(saved);
+      else {
+        if (hostClientMode && saved.code) {
+          openProfile({...saved, deviceKey: localRelayCredentials(new URL(saved.address).origin).deviceKey});
+          return;
+        }
+        const origin = new URL(saved.address).origin;
+        const credentials = invoke
+          ? await invoke('voyager_load_relay_credentials', {relay: saved.address})
+          : localRelayCredentials(origin);
+        if (saved.code && credentials?.deviceKey) {
+          openProfile({...saved, ...credentials, deviceType: saved.deviceType ?? deviceType()});
+        }
+      }
+    }
+  }
+}
+
+function deviceType() {
+  if (!invoke) return 'web';
+  if (/Android/i.test(navigator.userAgent)) return 'android';
+  if (/iPhone|iPad/i.test(navigator.userAgent)) return 'ios';
+  return 'desktop';
+}
+
+function localRelayCredentials(origin) {
+  const saved = readStore('relay:' + origin);
+  return {deviceKey: readStore('device:' + origin), ...saved};
+}
+
+start().catch(() => status('Unable to start the application'));

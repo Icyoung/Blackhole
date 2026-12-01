@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <!-- Same mark as assets/brand/app_icon.svg, scaled into the adaptive safe zone. -->
+    <group
+        android:pivotX="512"
+        android:pivotY="512"
+        android:scaleX="0.68"
+        android:scaleY="0.68">
+        <path
+            android:pathData="M870,512a358,358 0,1 1,-716,0a358,358 0,1 1,716,0z"
+            android:strokeColor="#0A0A0A"
+            android:strokeWidth="48" />
+        <path
+            android:pathData="M169,614.4H855"
+            android:strokeColor="#0A0A0A"
+            android:strokeWidth="48" />
+        <group>
+            <clip-path android:pathData="M0,0H1024V614.4H0Z" />
+            <path
+                android:fillColor="#0A0A0A"
+                android:pathData="M640,512a128,128 0,1 1,-256,0a128,128 0,1 1,256,0z" />
+        </group>
+    </group>
+</vector>

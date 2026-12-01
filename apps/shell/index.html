@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Blackhole</title>
+    <link rel="icon" href="/src-tauri/icons/voyager.png" type="image/png">
+  </head>
+  <body>
+<!-- horizon:sidebar -->
+    <section class="workspace" aria-label="Terminal workspace">
+      <button id="phone-groups-entry" class="icon-button" type="button" data-icon="chevron" aria-label="Open groups and sessions" aria-haspopup="dialog" aria-controls="groups-dialog" hidden></button>
+      <span id="phone-session-title" class="visually-hidden" hidden></span>
+      <header class="voyager-header">
+        <button id="groups-button" class="icon-button" data-icon="sidebar" aria-label="Groups and sessions" aria-haspopup="dialog" title="Groups and sessions"></button>
+        <button id="connection-info" title="Connection status">
+          <span class="status-ring" aria-hidden="true"></span>
+          <span class="connection-label"><strong id="product">Voyager</strong><span id="status" role="status">Disconnected</span></span>
+        </button>
+        <button id="new-compact" class="icon-button" data-icon="plus" aria-label="New session" title="New session" disabled></button>
+        <button id="focus-mode" class="icon-button" data-icon="full" aria-label="Maximize terminal viewport" aria-pressed="false" title="Maximize terminal viewport"></button>
+        <button id="connection-button" class="icon-button" data-icon="bolt" aria-label="Connect" title="Connect" aria-pressed="false" hidden></button>
+        <button id="settings-button" class="icon-button" data-icon="settings" aria-label="Settings" aria-haspopup="dialog" title="Settings"></button>
+      </header>
+      <div class="terminal-toolbar" data-tauri-drag-region>
+        <nav id="tabs" aria-label="Terminal sessions" data-tauri-drag-region></nav>
+        <button id="new" class="icon-button" data-icon="plus" disabled aria-label="New session" title="New session"><span>New session</span></button>
+        <button id="grid" class="icon-button" data-icon="square" aria-label="Grid" title="Switch to multi-window grid" aria-pressed="false"></button>
+        <button id="grid-menu" class="icon-button" data-icon="more" aria-label="Layout options" title="Layout options" aria-haspopup="dialog" hidden></button>
+      </div>
+      <div class="notice" id="connection-notice" hidden>
+        <span id="notice-text"></span>
+<!-- horizon:retry -->
+        <button id="cancel-connection" hidden>Cancel</button>
+      </div>
+      <main id="terminal" aria-label="Terminals">
+        <button id="phone-theme-toggle" class="icon-button glass-icon-button" type="button" aria-label="Switch to dark theme" hidden></button>
+        <div id="terminal-panes">
+          <div id="grid-dividers" hidden></div>
+        </div>
+        <div id="empty">
+          <span class="welcome-icon" data-icon="terminal"></span>
+          <h1 id="empty-title">Ready to connect</h1>
+          <p id="empty-subtitle">Direct Local Network (LAN)</p>
+          <div id="empty-target" class="target" hidden><span data-icon="wifi"></span><span id="target-address"></span></div>
+          <div class="welcome-actions">
+            <button id="empty-connect" class="primary" data-icon="bolt">Connect</button>
+            <button id="empty-settings" data-icon="tune">Configure</button>
+            <button id="empty-new" class="primary" data-icon="plus" hidden>New session</button>
+          </div>
+        </div>
+      </main>
+      <section id="quick-actions" aria-label="Quick actions" hidden></section>
+      <form id="command" hidden>
+        <input id="command-text" aria-label="Terminal command" placeholder="Type a command…" autocomplete="off" spellcheck="false">
+        <button class="primary" data-icon="send" aria-label="Send" title="Send"></button>
+      </form>
+      <section id="keyboard" hidden aria-label="HHKB keyboard"></section>
+    </section>
+
+    <dialog id="groups-dialog" class="drawer left-drawer" aria-labelledby="groups-heading">
+      <header class="dialog-heading groups-heading">
+        <h2 id="groups-heading" tabindex="-1">Groups and sessions</h2>
+        <button id="phone-connection-action" class="icon-button" type="button" data-icon="wifiOff" aria-label="Connect" title="Connect" hidden></button>
+        <button id="close-groups" type="button" class="icon-button" data-icon="close" data-close aria-label="Close groups" autofocus></button>
+      </header>
+    </dialog>
+    <dialog id="grid-options" aria-label="Multi-window layout">
+      <div id="grid-options-actions" tabindex="-1" autofocus>
+        <button id="reset-grid">Automatic layout</button>
+        <button id="equalize-grid">Balance pane sizes</button>
+      </div>
+    </dialog>
+    <section id="group-navigation" aria-label="Groups and sessions">
+      <header class="group-search">
+        <label class="search-field" data-icon="search"><input id="group-search" type="search" placeholder="Search" aria-label="Search groups or sessions"></label>
+        <button id="new-group" class="icon-button" data-icon="plus" aria-label="New group" title="New group" disabled></button>
+      </header>
+      <div id="group-list"></div>
+      <footer id="phone-session-list-actions" hidden>
+        <button id="phone-create" type="button" class="primary" data-icon="plus" disabled>New group</button>
+      </footer>
+    </section>
+
+    <dialog id="connection-dialog" class="status-dialog" aria-labelledby="connection-heading">
+      <header class="dialog-heading">
+        <span data-icon="wifi"></span><h2 id="connection-heading">Connection Status</h2>
+        <button type="button" class="icon-button" data-icon="close" data-close aria-label="Close"></button>
+      </header>
+      <div class="connection-card">
+        <span id="connection-summary" role="status"></span>
+        <p id="connection-target"></p>
+      </div>
+      <footer><button id="connection-config" data-icon="tune">Settings</button><button id="status-connect" class="primary" data-icon="bolt">Connect</button></footer>
+    </dialog>
+
+<!-- horizon:connection -->
+    <dialog id="close-session-dialog" aria-labelledby="close-session-heading">
+      <h2 id="close-session-heading" tabindex="-1" autofocus>Close terminal?</h2>
+      <p>Closing <strong id="close-session-name"></strong> will stop its shell.</p>
+      <footer>
+        <button type="button" data-close>Cancel</button>
+        <button type="button" class="primary" id="confirm-close-session">Close terminal</button>
+      </footer>
+    </dialog>
+    <dialog id="sessions-dialog">
+      <form id="sessions-form" method="dialog">
+        <h2>Manage terminal</h2>
+        <button value="save" hidden>Save</button>
+        <label>Terminal name <input id="session-name" maxlength="80"></label>
+        <label>Move terminal to <select id="move-group"></select></label>
+        <section id="group-folder-picker" aria-labelledby="group-folder-heading" hidden>
+          <div id="group-folder-heading" tabindex="-1">Choose a folder as the group’s default workspace</div>
+          <div id="group-folder-scroll">
+            <button id="group-folder-up" type="button" aria-label="Parent folder" hidden>../</button>
+            <ul id="group-folder-entries" aria-label="Folders"></ul>
+          </div>
+          <p id="group-folder-status" role="status" hidden></p>
+        </section>
+        <label>Group name <input id="group-name" maxlength="80"></label>
+        <footer class="create-group-actions">
+          <button class="create-group-cancel" type="button" data-close>Cancel</button>
+          <button value="create-group">New group</button>
+        </footer>
+        <footer class="session-actions">
+          <div class="session-actions-secondary">
+            <button value="delete-group">Delete group</button>
+            <button value="close-session">Close terminal</button>
+          </div>
+          <div class="session-actions-primary">
+            <button type="button" data-close>Cancel</button>
+            <button class="primary" value="save">Save</button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog id="settings-dialog" class="drawer right-drawer" aria-labelledby="settings-heading">
+<!-- horizon:settings-drag -->
+      <header class="dialog-heading">
+        <span data-icon="tune"></span><h2 id="settings-heading">Settings</h2>
+        <button type="button" class="icon-button" data-icon="close" data-close aria-label="Close"></button>
+      </header>
+      <nav id="host-settings-nav" aria-label="Settings sections" hidden>
+        <div class="host-settings-label" data-tauri-drag-region>Settings</div>
+<!-- horizon:server-pages -->
+        <div class="host-settings-pages" data-host-pages="client" hidden>
+          <button type="button" data-host-section="connection" data-icon="globe"><span>Connection</span></button>
+          <button type="button" data-host-section="appearance" data-icon="palette"><span>Appearance</span></button>
+          <button type="button" data-host-section="terminal" data-icon="terminal"><span>Terminal</span></button>
+        </div>
+      </nav>
+      <div id="settings-content">
+      <header id="host-page-heading" hidden>
+        <h2 id="host-page-title">General</h2>
+        <button id="host-page-save" type="submit" form="settings-form" class="primary" data-icon="save">Save</button>
+        <button id="save-connection" type="submit" form="connect" class="primary" data-icon="bolt" hidden>Connect</button>
+      </header>
+      <form id="connect" hidden>
+        <h3 id="voyager-connection-heading">Connection</h3>
+        <label class="visually-hidden">Connection <select id="mode"><option value="lan">LAN</option><option value="relay">Wormhole</option></select></label>
+        <div class="segments settings-choice" role="group" aria-label="Connection mode">
+          <button id="mode-relay" type="button" data-icon="globe" aria-pressed="false">Wormhole</button>
+          <button id="mode-lan" type="button" data-icon="wifi" aria-pressed="true">LAN Direct</button>
+        </div>
+        <label id="lan-address-label">LAN WebSocket URL <input id="address" placeholder="ws://192.168.1.100:9527/ws" required></label>
+        <div id="relay-fields" hidden>
+          <div class="code-field">
+            <label>Session ID <input id="code" autocapitalize="characters" placeholder="ABC123"></label>
+            <button id="paste-code" class="icon-button" type="button" data-icon="paste" aria-label="Paste Session ID" title="Paste Session ID"></button>
+          </div>
+          <details class="advanced">
+            <summary>Advanced</summary>
+            <label>Wormhole Server URL <input id="relay-address"></label>
+            <label>Auth Token <input id="token" type="password" autocomplete="off"></label>
+            <label>Device name <input id="device-name" value="Voyager" maxlength="80"></label>
+          </details>
+        </div>
+        <p id="connection-error" role="alert"></p>
+      </form>
+      <form id="settings-form" method="dialog">
+        <section id="appearance-settings">
+          <h3>Appearance &amp; Terminal</h3>
+<!-- horizon:appearance-description -->
+          <div class="settings-card appearance-card">
+            <label class="visually-hidden">Theme <select id="theme"><option value="light">Light</option><option value="dark">Dark</option><option value="system">System</option></select></label>
+            <div class="theme-setting">
+<!-- horizon:theme-label -->
+              <div class="segments settings-choice" role="group" aria-label="Theme">
+                <button type="button" data-theme-choice="light" data-icon="sun">Light</button>
+                <button type="button" data-theme-choice="dark" data-icon="moon">Dark</button>
+                <button type="button" data-theme-choice="system" data-icon="monitor">System</button>
+              </div>
+            </div>
+            <div class="font-setting">
+              <div class="font-size-heading">
+                <label for="font-size">Terminal Font Size</label>
+                <input type="number" id="font-size" inputmode="decimal" step="any">
+              </div>
+              <input type="range" id="font-size-range" aria-label="Terminal font size slider" min="10" max="24" step="0.5">
+              <div class="font-size-scale" aria-hidden="true"><span>10</span><span>24</span></div>
+            </div>
+          </div>
+        </section>
+<!-- horizon:settings -->
+        <section id="voyager-vpn-setting" hidden>
+          <h3>Direct P2P / VPN</h3>
+          <div class="settings-card"><label class="switch-row"><span>Use WireGuard when available</span><input id="voyager-vpn" type="checkbox" role="switch"></label></div>
+        </section>
+        <section id="input-settings">
+          <h3>Input Tools</h3>
+          <div class="settings-card">
+            <div id="quick-actions-setting" class="switch-row">
+              <label for="quick-setting"><span>Quick Actions Bar<small>Terminal shortcuts</small></span></label>
+              <button id="edit-quick-actions" type="button" class="icon-button" data-icon="tune" aria-label="Customize Quick Actions Bar" title="Customize Quick Actions Bar" aria-haspopup="dialog" aria-controls="quick-actions-dialog" hidden></button>
+              <input type="checkbox" id="quick-setting" role="switch">
+            </div>
+            <label class="switch-row"><span>Command Input Bar<small>Compose &amp; send full lines</small></span><input type="checkbox" id="command-setting" aria-label="Command bar" role="switch"></label>
+            <label class="switch-row"><span>HHKB Virtual Keyboard<small>Compact developer keyboard with Fn &amp; Pinyin</small></span><input type="checkbox" id="keyboard-setting" aria-label="HHKB keyboard" role="switch"></label>
+            <label id="compact-row" class="switch-row"><span>Compact Terminal Chrome</span><input type="checkbox" id="compact-setting" role="switch"></label>
+          </div>
+        </section>
+        <footer id="settings-footer"><button type="button" data-close>Cancel</button><button class="primary">Save</button></footer>
+      </form>
+      </div>
+    </dialog>
+
+    <dialog id="quick-actions-dialog" aria-labelledby="quick-actions-heading">
+      <header class="quick-actions-editor-nav">
+        <button type="button" class="icon-button glass-icon-button" data-icon="chevronLeft" data-close aria-label="Back to Terminal settings"></button>
+        <button id="restore-quick-actions" type="button">Restore defaults</button>
+      </header>
+      <div class="quick-actions-editor-content">
+        <h2 id="quick-actions-heading" tabindex="-1" autofocus>Quick Actions Bar</h2>
+        <section class="quick-actions-preview" aria-label="Toolbar preview">
+          <h3>Preview</h3>
+          <div class="quick-actions-preview-prompt" aria-hidden="true">~/workspace<br>❯ <span></span></div>
+          <div id="quick-actions-preview-keys" aria-hidden="true"></div>
+          <p id="quick-actions-preview-empty" hidden>No buttons shown</p>
+        </section>
+        <section class="quick-actions-pool" aria-labelledby="shown-quick-actions-heading">
+          <header>
+            <h3 id="shown-quick-actions-heading">Shown</h3>
+            <span>Drag to reorder</span>
+          </header>
+          <div id="shown-quick-actions" class="quick-actions-chips"></div>
+          <p id="shown-quick-actions-empty" hidden>Tap a hidden button to show it.</p>
+        </section>
+        <div class="quick-actions-transfer" aria-hidden="true"><span data-icon="send"></span><span data-icon="send"></span></div>
+        <section class="quick-actions-pool" aria-labelledby="hidden-quick-actions-heading">
+          <header><h3 id="hidden-quick-actions-heading">Hidden</h3></header>
+          <div id="hidden-quick-actions" class="quick-actions-chips"></div>
+          <p id="hidden-quick-actions-empty" hidden>No hidden buttons</p>
+        </section>
+      </div>
+    </dialog>
+<!-- horizon:pairing -->
+    <script type="module" src="/frontend/main.js"></script>
+  </body>
+</html>

@@ -11,85 +11,39 @@ Voyager (Client) <-> [WebSocket] <-> Wormhole (Relay) <-> [WebSocket] <-> Horizo
 3. **WireGuard Direct**: UDP hole-punched (bypasses relay)
 
 ## Project Structure
-```
-Blackhole/
-├── horizon/                 # Host terminal server (Flutter)
-│   ├── lib/src/             # Dart app logic
-│   ├── daemon/src/          # Rust daemon (WG, TUN, NAT, DNS)
-│   ├── macos/Runner/        # macOS native (PTY, VPN helper)
-│   ├── linux/runner/        # Linux native (PTY)
-│   └── windows/runner/      # Windows native (ConPTY)
-├── voyager/                 # Remote terminal client (Flutter)
-│   ├── lib/src/             # Dart app logic
-│   ├── ios/VoyagerTunnel/   # iOS Network Extension
-│   ├── macos/VoyagerTunnel/ # macOS Network Extension
-│   └── voyager_share/       # Shared widgets (HHKB, UI)
-├── wormhole/                # Relay server (Rust)
-├── tunnel/                  # WireGuard tunnel lib (Rust, iOS/macOS)
-├── internal/                # CI/CD (GitHub Actions, Dockerfiles)
-└── xterm/                   # Forked xterm terminal widget
-```
+
+| Path | Purpose |
+| --- | --- |
+| `apps/horizon/` | Horizon desktop controls and native host integration, with the headless Rust daemon in `daemon/` |
+| `apps/voyager/` | Voyager UI, platform-native code, and Web image packaging |
+| `apps/shell/` | Vite frontend assembly, Tauri shell and Android/iOS platform projects |
+| `packages/terminal/` | Shared terminal UI, workspace state, protocol, and transport |
+| `packages/tunnel/` | Rust WireGuard library and shared host VPN helper code |
+| `services/wormhole/` | Rust relay, self-hosted Compose example, and the shared image build |
+| `tests/` | Frontend unit and cross-component integration tests |
+| `internal/` | Optional private checkout for official site, release, and deployment automation. Ignored by the public repository. |
 
 ## Development Commands
-```bash
-cd horizon && flutter run -d macos        # Horizon
-cd voyager && flutter run -d ios          # Voyager
-cd wormhole && WORMHOLE_TOKEN=xxx cargo run  # Wormhole
-flutter test                              # Tests
-dart format . && flutter analyze          # Lint
-cargo fmt && cargo clippy                 # Rust lint
-```
-
-## CI/CD and Deployment
-
-### Build Pipeline
-The **internal** repo (`internal/`) contains GitHub Actions workflow.
-**Trigger**: Push to `main` of `Blackhole-internal`.
 
 ```bash
-cd internal && git add -A && git commit -m "trigger build" && git push origin main
+npm ci
+npm run horizon
+npm run voyager
+npm run web
+npm run android
+npm run ios
+npm test
+cargo test --locked --manifest-path services/wormhole/Cargo.toml
+cargo test --locked --manifest-path apps/horizon/daemon/Cargo.toml --bin horizon-daemon
+cargo test --locked --manifest-path packages/tunnel/Cargo.toml --features host-tools
 ```
 
-| Artifact | Destination |
-|----------|-------------|
-| `ghcr.io/icyoung/blackhole-landing:latest` | GHCR |
-| `ghcr.io/icyoung/blackhole-voyager:latest` | GHCR |
-| `ghcr.io/icyoung/blackhole-wormhole:latest` | GHCR |
-| `horizon-macos.dmg` (signed + notarized) | R2 |
-| `horizon-linux.tar.gz`, `horizon-windows.zip` | R2 |
-| `voyager-macos.dmg` (signed + notarized) | R2 |
-| `voyager-linux.tar.gz`, `voyager-windows.zip` | R2 |
-| `voyager-android.apk` | R2 |
+## Packaging and Deployment
 
-Downloads: `https://download.blackhole-ai.com/<artifact>`
-
-### Production Server (lightnode)
-**Host**: `38.60.162.209` (SSH: `lightnode`)
-**Compose**: `/opt/blackhole/deploy/docker-compose.yml`
-
-| Service | Domain | Image |
-|---------|--------|-------|
-| Traefik | — | `traefik:v2.10` (reverse proxy + TLS) |
-| Landing | `blackhole-ai.com` | `ghcr.io/icyoung/blackhole-landing:latest` |
-| Voyager Web | `app.blackhole-ai.com` | `ghcr.io/icyoung/blackhole-voyager:latest` |
-| Wormhole | `wormhole.blackhole-ai.com` | `blackhole-wormhole:local` |
-
-Wormhole built from `/opt/blackhole/deploy/wormhole-src/`. UDP 6666 for netcheck.
-
-**Deploy**:
-```bash
-# Landing + Voyager Web (pull GHCR images)
-ssh lightnode "cd /opt/blackhole/deploy && docker compose pull landing voyager-web && docker compose up -d landing voyager-web"
-
-# Wormhole (rebuild from source)
-ssh lightnode "cd /opt/blackhole/deploy && docker compose build --no-cache wormhole && docker compose up -d wormhole"
-```
-
-### Repos
-| Repo | URL |
-|------|-----|
-| Blackhole (public) | `git@github.com:Icyoung/Blackhole.git` |
-| Blackhole-internal | `git@github.com:Icyoung/Blackhole-internal.git` |
+`docker build services/wormhole` builds the same image recipe used by official CI.
+See `services/wormhole/docker-compose.yaml.example` for self-hosting and
+`docs/tauri-migration.md` for platform builds. Official releases and deployments
+are managed in the separate Blackhole-internal repository.
 
 ## Commit Convention
 Conventional commits: `feat(horizon):`, `fix(voyager):`, `chore:`, etc.

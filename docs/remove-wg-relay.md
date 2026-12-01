@@ -26,8 +26,7 @@ Wormhole still exposes `GET /wg-relay` as a **stub** (`200 OK`, body
 `"wg-relay stub"`). Old clients probing it must not 404. Leave the stub
 until a dedicated cleanup PR. Do not put packets on it.
 
-The sections below are the original removal plan, kept as history. Treat
-the datapath work as done; the remaining item is optional stub deletion.
+The sections below describe the design rationale and current source locations.
 
 ## Background
 
@@ -61,105 +60,15 @@ Handoff host is **`10.13.37.1`**, never the physical NIC. App port is
 Horizon `lanPort` (9527). Public WG dest is STUN/UPnP, not the Wormhole WS
 address.
 
-## Affected files (18 total)
+## Current source locations
 
-Original removal checklist. Datapath items are done; `/wg-relay` route
-remains as the stub.
-
-### Flutter (Voyager)
-
-| File | What to change |
-|------|---------------|
-| `voyager/lib/src/services/transport_models.dart` | Remove `wireguardRelay` enum value |
-| `voyager/lib/src/services/transport_rollout.dart` | Remove `wireguardRelay` priority (125) |
-| `voyager/lib/src/services/vpn_transport_handoff.dart` | Remove `VpnTunnelMode.relay → wireguardRelay` mapping; punch timeout keeps WebSocket relay |
-| `voyager/lib/src/pages/home_page.dart` | Remove `wireguardRelay` UI text branch |
-| `voyager/lib/src/services/wg_app_flow_validator.dart` | Remove relay packet validation |
-
-### iOS Tunnel Extension
-
-| File | What to change |
-|------|---------------|
-| `voyager/ios/VoyagerTunnel/PacketTunnelProvider.swift` | Remove `relaySession`, `relayTask`, `activateRelayFallback()`, relay send/receive loops, relay packet counters, `.relay` ingress path |
-| `voyager/ios/VoyagerTunnel/TunnelRuntimeCoordinator.swift` | Remove `.activateRelay` action, relay fallback logic, `relayFallbackAttempted` flag |
-| `voyager/ios/VoyagerTunnel/TunnelConfig.swift` | Remove `relayUrl` field |
-
-### Wormhole Server (Rust)
-
-| File | What to change |
-|------|---------------|
-| `wormhole/src/main.rs` | Remove `/wg-relay` route, `wg_relay_handler()`, `handle_wg_relay()`, `cleanup_wg_relay()`, `WgRelayParams`, Session fields `wg_relay_horizon` / `wg_relay_voyagers` |
-
-**Now:** keep `.route("/wg-relay", get(wg_relay_stub))` until a cleanup PR.
-
-### Horizon Daemon (Rust)
-
-| File | What to change |
-|------|---------------|
-| `horizon/daemon/src/main.rs` | Remove `run_wg_relay_horizon()`, `current_wg_relay_url_for_voyager()`, `build_wg_relay_url()`, relay URL generation in endpoint responses |
-
-### Horizon Flutter
-
-| File | What to change |
-|------|---------------|
-| `horizon/lib/src/services/transport_models.dart` | Remove `wireguardRelay` enum value |
-
-### Tests & Tools
-
-| File | What to change |
-|------|---------------|
-| `voyager/test/vpn_transport_handoff_test.dart` | Remove wireguardRelay test cases (~10 refs) |
-| `voyager/test/transport_rollout_test.dart` | Remove wireguardRelay priority test |
-| `voyager/test/transport_models_test.dart` | Remove wireguardRelay parse test |
-| `voyager/ios/RunnerTests/TunnelRuntimeCoordinatorTests.swift` | Remove relay action tests (~18 refs) |
-| `voyager/tool/ios_tunnel_runtime_replay.swift` | Remove relay scenarios (~10 refs) |
-| `voyager/tool/vpn_handoff_replay.dart` | Remove wireguardRelay ref |
-| `horizon/test/transport_models_test.dart` | Remove wireguardRelay parse test |
-
-## Phased execution (historical)
-
-### Phase 1 — Cut the upgrade path (Flutter side)
-
-**Risk: Low** — config change only, existing connections unaffected, instant rollback.
-
-1. `vpn_transport_handoff.dart`: `VpnTunnelMode.relay` stops triggering transport switch to `wireguardRelay`. Punch timeout → stay on WebSocket relay.
-2. `transport_rollout.dart`: Remove `wireguardRelay` priority entry.
-3. `home_page.dart`: Remove `case TransportKind.wireguardRelay` UI branch.
-
-After this phase, no new WG relay connections will be initiated. Existing code is dead but harmless.
-
-### Phase 2 — Remove iOS tunnel relay logic
-
-**Risk: Medium** — needs VPN flow testing on device.
-
-1. `PacketTunnelProvider.swift`: Remove all relay plumbing (~120 lines).
-2. `TunnelRuntimeCoordinator.swift`: Remove `.activateRelay` action and relay fallback decision logic.
-3. `TunnelConfig.swift`: Remove `relayUrl` field.
-4. Update iOS tests and replay tool.
-
-**Test plan:**
-- VPN connect with hole-punch success → WG direct works
-- VPN connect with hole-punch failure → stays on WebSocket relay, no crash
-- VPN connect → hole-punch timeout → later succeeds → promotes to WG direct
-
-### Phase 3 — Remove server-side relay endpoints
-
-**Risk: Low** — but requires coordinated deployment (Wormhole + Horizon daemon).
-
-1. `wormhole/src/main.rs`: Remove `/wg-relay` route and handler (~180 lines).
-2. `horizon/daemon/src/main.rs`: Remove relay client and URL generation (~150 lines).
-
-**Deploy order:** Phase 1+2 deployed first (clients stop using relay) → wait for all clients to update → Phase 3 (remove server endpoint).
-
-**Amendment:** Phase 3 keeps a stub route. Full route deletion is optional cleanup, not a data-plane restore.
-
-### Phase 4 — Clean up enums and tests
-
-**Risk: None** — compiler enforces completeness.
-
-1. Remove `wireguardRelay` from both `transport_models.dart` files.
-2. Remove all test cases and replay scenarios referencing wireguardRelay.
-3. Remove `wg_app_flow_validator.dart` relay validation.
+| Component | Location |
+| --- | --- |
+| Voyager transport handoff | `apps/voyager/ui/wireguard.js` |
+| iOS tunnel extension | `apps/voyager/native/ios/VoyagerTunnel/` |
+| iOS runtime replay | `apps/voyager/native/tools/run_ios_tunnel_runtime_replay.sh` |
+| Horizon daemon | `apps/horizon/daemon/src/` |
+| Wormhole compatibility stub | `services/wormhole/src/main.rs` |
 
 ## Hole-punch timeout strategy
 
