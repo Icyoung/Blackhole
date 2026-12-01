@@ -10,6 +10,6 @@
   "app": { "windows": [{ "title": "Voyager", "create": false }] },
   "bundle": {
     "icon": ["icons/voyager.png"],
-    "iOS": { "minimumSystemVersion": "13.0", "bundleVersion": "7" }
+    "iOS": { "minimumSystemVersion": "13.0", "bundleVersion": "13" }
   }
 }

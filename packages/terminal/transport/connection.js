@@ -1,6 +1,16 @@
 import {Frame, frame, readFrame} from './protocol.js';
 
 export const DEFAULT_RELAY = 'wss://wormhole.blackhole-ai.com/ws';
+const MANAGED_RELAY_PROTOCOL = 'blackhole-relay-v1';
+
+export function isManagedRelay(address) {
+  try {
+    const url = new URL(address);
+    return url.origin === new URL(DEFAULT_RELAY).origin && ['/', '/ws'].includes(url.pathname);
+  } catch {
+    return false;
+  }
+}
 
 export function connectionUrl(profile) {
   const url = new URL(profile.address);
@@ -11,14 +21,18 @@ export function connectionUrl(profile) {
   if (url.pathname === '/') url.pathname = '/ws';
   if (profile.mode === 'relay') {
     if (!profile.code) throw new Error('Enter the Horizon session code');
+    const managed = isManagedRelay(profile.address);
+    if (managed && !profile.code.startsWith('BH-')) throw new Error('Enter the current Session ID from Horizon');
     url.searchParams.set('role', 'voyager');
     url.searchParams.set('session', profile.code);
     url.searchParams.set('device_name', profile.deviceName || 'Voyager');
     url.searchParams.set('device_type', profile.deviceType);
     url.searchParams.set('transport_id', 'wormhole-default');
     url.searchParams.set('path_id', 'wormhole_relay:default');
-    if (profile.token) url.searchParams.set('token', profile.token);
-    if (profile.deviceKey) url.searchParams.set('device_key', profile.deviceKey);
+    if (!managed) {
+      if (profile.token) url.searchParams.set('token', profile.token);
+      if (profile.deviceKey) url.searchParams.set('device_key', profile.deviceKey);
+    }
     if (profile.publicKey) url.searchParams.set('public_key', profile.publicKey);
   }
   return url;
@@ -149,9 +163,12 @@ export class TerminalConnection {
     const profile = this.#profile;
     if (!profile) return;
     this.status('Connecting…');
+    const managed = profile.mode === 'relay' && isManagedRelay(profile.address);
     let socket;
     try {
-      socket = new WebSocket(connectionUrl(profile));
+      socket = managed
+        ? new WebSocket(connectionUrl(profile), MANAGED_RELAY_PROTOCOL)
+        : new WebSocket(connectionUrl(profile));
     } catch {
       this.status('Unable to open the WebSocket');
       return;
@@ -163,6 +180,14 @@ export class TerminalConnection {
     socket.onopen = () => {
       if (this.#socket !== socket) return;
       pairingStarted = Date.now();
+      if (managed) {
+        if (socket.protocol !== MANAGED_RELAY_PROTOCOL) {
+          this.disconnect();
+          this.status('Wormhole refused the connection');
+          return;
+        }
+        socket.send(JSON.stringify({v: 1, type: 'relay_auth', credential: profile.relayCredential}));
+      }
       if (profile.mode === 'relay') this.status('Waiting for Horizon approval…');
       else this.#ready();
     };
@@ -183,15 +208,17 @@ export class TerminalConnection {
       if (!message || (message.v !== undefined && message.v !== 1)) return;
       if (message.type === 'pairing_result' && profile.mode === 'relay') {
         if (message.approved !== true) {
-          if (message.reason === 'horizon_offline' && this.autoReconnect) {
+          if (message.reason === 'horizon_offline' && (this.autoReconnect || (managed && profile.relayCredential))) {
             socket.close();
             return;
           }
           this.disconnect();
-          this.status(message.reason === 'horizon_offline' ? 'Horizon is offline' : 'Pairing declined');
+          this.status(message.reason === 'horizon_offline' ? 'Horizon is offline'
+            : message.reason === 'revoked' ? 'Pairing revoked' : 'Pairing declined');
           return;
         }
         if (typeof message.assignedKey === 'string') profile.deviceKey = message.assignedKey;
+        if (managed && typeof message.relayCredential === 'string') profile.relayCredential = message.relayCredential;
         this.paired(profile);
         this.#ready();
         this.command('list');

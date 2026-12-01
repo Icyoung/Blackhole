@@ -140,11 +140,13 @@ Notes:
 
 ### Wormhole Mode (NAT Traversal)
 
-1. Deploy Wormhole server to a public host
-2. Configure Horizon with Wormhole URL and token
-3. Connect Horizon to Wormhole (receives 6-char Session ID)
-4. Open Voyager, enter Wormhole URL and Session ID
-5. Connect through relay
+For the official relay, copy the session ID from Horizon, enter it in Voyager,
+and approve the device in Horizon. The apps use the official address and manage
+their connection credentials automatically.
+
+For a self-hosted relay, configure its address in both apps. If the server sets
+`WORMHOLE_TOKEN`, enter it in each app's relay settings. Connect Horizon to obtain
+the session ID, then enter that ID in Voyager and approve the pairing in Horizon.
 
 ## License
 

@@ -2,6 +2,7 @@ mod authorized_folders;
 mod dns_forwarder;
 mod nat;
 mod pty_fanout;
+mod relay_credential;
 mod session_persist;
 mod upnp;
 mod vpn_config;
@@ -249,6 +250,8 @@ const MAX_HISTORY_BYTES: usize = 1024 * 1024;
 #[serde(rename_all = "camelCase")]
 struct PendingPairing {
     request_id: String,
+    #[serde(skip)]
+    relay_pairing_id: Option<String>,
     device_key: Option<String>,
     device_name: String,
     requested_at: String,
@@ -1575,10 +1578,11 @@ async fn pairing_approve(
     };
 
     let original_device_key = pending.device_key.clone();
-    let assigned_key = pending
-        .device_key
-        .clone()
-        .unwrap_or_else(generate_device_key);
+    let assigned_key = if pending.relay_pairing_id.is_some() {
+        generate_device_key()
+    } else {
+        pending.device_key.clone().unwrap_or_else(generate_device_key)
+    };
 
     if remember {
         let now = now_iso8601();
@@ -1606,6 +1610,7 @@ async fn pairing_approve(
     send_pairing_response(
         &state,
         original_device_key.as_deref(),
+        pending.relay_pairing_id.as_deref(),
         true,
         Some(&assigned_key),
     )
@@ -1629,7 +1634,9 @@ async fn pairing_reject(
         Err(status) => return status.into_response(),
     };
 
-    send_pairing_response(&state, pending.device_key.as_deref(), false, None).await;
+    send_pairing_response(
+        &state, pending.device_key.as_deref(), pending.relay_pairing_id.as_deref(), false, None,
+    ).await;
     (StatusCode::OK, "ok").into_response()
 }
 
@@ -1653,10 +1660,22 @@ async fn paired_devices_delete(
         return (StatusCode::FORBIDDEN, "forbidden").into_response();
     }
     let mut devices = state.paired_devices.lock().await;
-    let before = devices.len();
-    devices.retain(|d| d.device_key != key);
-    if devices.len() != before {
-        let _ = save_paired_devices(&state.data_dir, &devices);
+    let retained: Vec<_> = devices.iter().filter(|device| device.device_key != key).cloned().collect();
+    if retained.len() == devices.len() {
+        return StatusCode::OK.into_response();
+    }
+    if save_paired_devices(&state.data_dir, &retained).is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Could not update paired devices").into_response();
+    }
+    *devices = retained;
+    drop(devices);
+    let managed = state.wormhole_state.lock().await.session_id.as_deref()
+        .is_some_and(|id| id.starts_with("BH-"));
+    if managed {
+        if let Some(tx) = state.wormhole_sender.lock().await.as_ref() {
+            let msg = encode_json(json!({"type": "revoke_voyager", "deviceKey": key}));
+            let _ = tx.send(tokio_tungstenite::tungstenite::Message::Text(msg));
+        }
     }
     (StatusCode::OK, "ok").into_response()
 }
@@ -1664,6 +1683,7 @@ async fn paired_devices_delete(
 async fn send_pairing_response(
     state: &Arc<AppState>,
     device_key: Option<&str>,
+    relay_pairing_id: Option<&str>,
     approved: bool,
     assigned_key: Option<&str>,
 ) {
@@ -1673,6 +1693,7 @@ async fn send_pairing_response(
     let msg = encode_json(json!({
         "type": "pairing_response",
         "deviceKey": device_key,
+        "pairingId": relay_pairing_id,
         "approved": approved,
         "assignedKey": assigned_key,
     }));
@@ -6527,6 +6548,12 @@ async fn run_wormhole(
             let mut wh = state.wormhole_state.lock().await;
             wh.connected = false;
         }
+        {
+            let mut pending = state.pending_pairing.lock().await;
+            if pending.as_ref().is_some_and(|request| request.relay_pairing_id.is_some()) {
+                *pending = None;
+            }
+        }
         // Reset subscriber count so stale counts don't suppress the PTY
         // stream after reconnect (session_assigned re-initialises it).
         state.wormhole_subscriber_count.store(0, Ordering::SeqCst);
@@ -6552,32 +6579,96 @@ async fn connect_wormhole(
     token: Option<String>,
     custom_session: Option<String>,
 ) -> Result<(), WormholeConnectError> {
-    let url =
-        build_wormhole_url(base_url, token.as_deref(), custom_session.as_deref()).map_err(|e| {
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::header::SEC_WEBSOCKET_PROTOCOL, Message};
+
+    let official = base_url.parse::<tokio_tungstenite::tungstenite::http::Uri>().ok()
+        .is_some_and(|uri| uri.scheme_str() == Some("wss")
+            && uri.host().is_some_and(|host| host.eq_ignore_ascii_case("wormhole.blackhole-ai.com"))
+            && uri.port_u16().unwrap_or(443) == 443
+            && uri.query().is_none()
+            && matches!(uri.path(), "/" | "/ws"));
+    let relay = if official { "wss://wormhole.blackhole-ai.com/ws" } else { base_url };
+    let managed = official || std::env::var("WORMHOLE_MANAGED_RELAY").as_deref() == Ok("1");
+    let (token, custom_session) = if managed { (None, None) } else { (token.as_deref(), custom_session.as_deref()) };
+    let url = build_wormhole_url(relay, token, custom_session).map_err(|e| {
             WormholeConnectError {
                 kind: "invalid_url",
                 message: e,
             }
         })?;
-    info!("connecting wormhole: {url}");
+    let mut request = url.into_client_request().map_err(|error| classify_wormhole_ws_error(&error))?;
+    let endpoint = request.uri().authority().map(ToString::to_string).unwrap_or_default();
+    info!("connecting wormhole: {endpoint}");
+    if managed {
+        request.headers_mut().insert(
+            SEC_WEBSOCKET_PROTOCOL,
+            relay_credential::PROTOCOL.parse().expect("valid relay subprotocol"),
+        );
+    }
 
     let connect_started_at = tokio::time::Instant::now();
-    let connect = tokio_tungstenite::connect_async(url.clone());
-    let (ws, _) = match tokio::time::timeout(RELAY_CONNECT_TIMEOUT, connect).await {
+    let connect = tokio_tungstenite::connect_async(request);
+    let (mut ws, _) = match tokio::time::timeout(RELAY_CONNECT_TIMEOUT, connect).await {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => return Err(classify_wormhole_ws_error(&e)),
         Err(_) => {
             return Err(WormholeConnectError {
                 kind: "timeout",
                 message: format!(
-                    "Timed out connecting to relay after {} ms (timeout={}s, url={}).",
+                    "Timed out connecting to relay after {} ms (timeout={}s, host={}).",
                     connect_started_at.elapsed().as_millis(),
                     RELAY_CONNECT_TIMEOUT.as_secs(),
-                    url
+                    endpoint
                 ),
             });
         }
     };
+    let mut assignment = None;
+    if managed {
+        let credential = relay_credential::load(&state.data_dir, relay).map_err(|error| WormholeConnectError {
+            kind: "relay_credential",
+            message: error.to_string(),
+        })?;
+        let hello = encode_json(json!({"type": "relay_auth", "credential": credential}));
+        ws.send(Message::Text(hello)).await.map_err(|error| classify_wormhole_ws_error(&error))?;
+        let result = tokio::time::timeout(RELAY_CONNECT_TIMEOUT, ws.next()).await;
+        let Ok(Some(Ok(Message::Text(text)))) = result else {
+            return Err(WormholeConnectError {
+                kind: "relay_auth",
+                message: "Wormhole did not assign a session".into(),
+            });
+        };
+        let response: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        if response["type"] != "session_assigned" {
+            if response["code"] == "invalid_relay_credential" && credential.is_some() {
+                relay_credential::invalidate(&state.data_dir).map_err(|error| WormholeConnectError {
+                    kind: "relay_credential",
+                    message: error.to_string(),
+                })?;
+            }
+            return Err(WormholeConnectError {
+                kind: "relay_auth",
+                message: match response["code"].as_str() {
+                    Some("invalid_relay_credential") => "Wormhole rejected this Horizon's saved credential",
+                    Some("session_in_use") => "This Horizon already has an active relay connection",
+                    _ => "Wormhole did not assign a session",
+                }.into(),
+            });
+        }
+        if credential.is_none() {
+            let Some(secret) = response["relayCredential"].as_str() else {
+                return Err(WormholeConnectError {
+                    kind: "relay_auth",
+                    message: "Wormhole did not issue a Horizon credential".into(),
+                });
+            };
+            relay_credential::save(&state.data_dir, relay, secret).map_err(|error| WormholeConnectError {
+                kind: "relay_credential",
+                message: error.to_string(),
+            })?;
+        }
+        assignment = Some(Message::Text(text));
+    }
 
     {
         let mut wh = state.wormhole_state.lock().await;
@@ -6613,6 +6704,9 @@ async fn connect_wormhole(
     let _sender_guard = SenderGuard {
         state: state.clone(),
     };
+    if let Some(message) = assignment {
+        let _ = handle_wormhole_incoming(state, message, &mut write).await;
+    }
 
     // Send host info immediately (best-effort).
     let _ = write
@@ -6733,6 +6827,12 @@ async fn handle_wormhole_incoming(
                     handle_voyager_connect_wormhole(state, &value, write).await;
                 }
                 "voyager_disconnect" => {
+                    if let Some(id) = value["pairingId"].as_str() {
+                        let mut pending = state.pending_pairing.lock().await;
+                        if pending.as_ref().and_then(|request| request.relay_pairing_id.as_deref()) == Some(id) {
+                            *pending = None;
+                        }
+                    }
                     state
                         .wormhole_subscriber_count
                         .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
@@ -6987,6 +7087,7 @@ async fn handle_voyager_connect_wormhole(
         tokio_tungstenite::tungstenite::Message,
     >,
 ) {
+    let relay_pairing_id = value["pairingId"].as_str().map(str::to_owned);
     let device_key = value
         .get("deviceKey")
         .and_then(|v| v.as_str())
@@ -7005,19 +7106,6 @@ async fn handle_voyager_connect_wormhole(
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
-    // Horizon presents one pending pairing request at a time.
-    if state.pending_pairing.lock().await.is_some() {
-        let response = encode_json(json!({
-            "type": "pairing_response",
-            "deviceKey": device_key,
-            "approved": false,
-        }));
-        let _ = write
-            .send(tokio_tungstenite::tungstenite::Message::Text(response))
-            .await;
-        return;
-    }
-
     // Auto-approve already paired devices.
     if let Some(key) = device_key.as_deref() {
         let mut devices = state.paired_devices.lock().await;
@@ -7034,6 +7122,7 @@ async fn handle_voyager_connect_wormhole(
             let response = encode_json(json!({
                 "type": "pairing_response",
                 "deviceKey": device_key,
+                "pairingId": relay_pairing_id,
                 "approved": true,
             }));
             let _ = write
@@ -7049,6 +7138,7 @@ async fn handle_voyager_connect_wormhole(
         let response = encode_json(json!({
             "type": "pairing_response",
             "deviceKey": device_key,
+            "pairingId": relay_pairing_id,
             "approved": true,
             "assignedKey": assigned_key,
         }));
@@ -7060,15 +7150,31 @@ async fn handle_voyager_connect_wormhole(
     }
 
     // Otherwise: require UI approval via local control endpoints.
+    // A pending request must not block already approved devices from resuming.
+    let mut current = state.pending_pairing.lock().await;
+    if current.is_some() {
+        drop(current);
+        let response = encode_json(json!({
+            "type": "pairing_response",
+            "deviceKey": device_key,
+            "pairingId": relay_pairing_id,
+            "approved": false,
+        }));
+        let _ = write
+            .send(tokio_tungstenite::tungstenite::Message::Text(response))
+            .await;
+        return;
+    }
     let pending = PendingPairing {
         request_id: generate_device_key(),
+        relay_pairing_id,
         device_key,
         device_name,
         requested_at: now_iso8601(),
         device_type,
         public_key,
     };
-    *state.pending_pairing.lock().await = Some(pending);
+    *current = Some(pending);
     info!("pairing pending (waiting for local approval)");
 }
 

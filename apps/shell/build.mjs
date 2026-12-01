@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
@@ -158,10 +159,20 @@ if (mac && options.includes('--installer')) {
   try {
     execFileSync('/usr/bin/ditto', [app, resolve(stage, name + '.app')], {stdio: 'inherit'});
     symlinkSync('/Applications', resolve(stage, 'Applications'));
-    execFileSync('/usr/bin/hdiutil', [
-      'create', '-volname', name, '-srcfolder', stage, '-fs', 'HFS+',
-      '-format', 'UDZO', image,
-    ], {stdio: 'inherit'});
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const output = execFileSync('/usr/bin/hdiutil', [
+          'create', '-ov', '-volname', name, '-srcfolder', stage, '-fs', 'HFS+',
+          '-format', 'UDZO', image,
+        ], {encoding: 'utf8'});
+        process.stdout.write(output);
+        break;
+      } catch (error) {
+        if (attempt === 5 || !error.stderr?.includes('Resource busy')) throw error;
+        console.error('Disk image is busy, retrying Horizon or Voyager packaging');
+        await delay(1500 * attempt);
+      }
+    }
     renameSync(image, installer);
     console.log('Installer saved to ' + installer);
   } finally {
