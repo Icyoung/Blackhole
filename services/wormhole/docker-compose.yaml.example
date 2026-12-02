@@ -7,7 +7,8 @@ services:
       - "6666:6666"
       - "6666:6666/udp"
     environment:
-      - WORMHOLE_TOKEN=${WORMHOLE_TOKEN}
+      - WORMHOLE_MANAGED_KEY=${WORMHOLE_MANAGED_KEY:?set a persistent signing key}
+      - WORMHOLE_ADMIN_TOKEN=${WORMHOLE_ADMIN_TOKEN:-}
       - PORT=6666
       - WORMHOLE_NETCHECK_HOST=wormhole.example.com
       - WORMHOLE_NETCHECK_PORT=6666
@@ -32,7 +33,7 @@ networks:
 
 # Usage:
 # 1. Copy this file to docker-compose.yaml
-# 2. Create .env file with WORMHOLE_TOKEN=your-secret-token
+# 2. Set WORMHOLE_MANAGED_KEY in .env to a stable random value (openssl rand -hex 32)
 # 3. Update "wormhole.example.com" to your domain
 # 4. Update network name if different
 # 5. Run: docker-compose up -d

@@ -14,15 +14,6 @@ use tauri::{AppHandle, Manager};
 const DEFAULT_RELAY: &str = "wss://wormhole.blackhole-ai.com/ws";
 const TIMEOUT: Duration = Duration::from_millis(800);
 
-fn is_official_relay(address: &str) -> bool {
-    tauri::Url::parse(address).is_ok_and(|url| {
-        url.scheme() == "wss"
-            && url.host_str() == Some("wormhole.blackhole-ai.com")
-            && url.port_or_known_default() == Some(443)
-            && matches!(url.path(), "/" | "/ws")
-    })
-}
-
 #[derive(Default)]
 pub struct Host(Mutex<HostState>);
 
@@ -40,12 +31,6 @@ struct Settings {
     lan_port: u16,
     wormhole_enabled: bool,
     wormhole_base_url: String,
-    #[serde(skip_serializing)]
-    wormhole_token: Option<String>,
-    #[serde(skip_serializing)]
-    custom_session_enabled: bool,
-    #[serde(skip_serializing)]
-    custom_session_id: String,
     vpn_enabled: bool,
 }
 
@@ -58,9 +43,6 @@ impl Default for Settings {
             wormhole_enabled: true,
             wormhole_base_url: nonempty(std::env::var("WORMHOLE_URL").ok().as_deref())
                 .unwrap_or_else(|| DEFAULT_RELAY.into()),
-            wormhole_token: None,
-            custom_session_enabled: false,
-            custom_session_id: String::new(),
             vpn_enabled: true,
         }
     }
@@ -273,28 +255,9 @@ fn daemon_command(dir: &Path, settings: &Settings) -> Result<Command, String> {
         .stdin(Stdio::null())
         .stderr(log.try_clone().map_err(|error| error.to_string())?)
         .stdout(log);
-    command
-        .env_remove("WORMHOLE_URL")
-        .env_remove("WORMHOLE_TOKEN");
+    command.env_remove("WORMHOLE_URL");
     if settings.wormhole_enabled {
         command.env("WORMHOLE_URL", &settings.wormhole_base_url);
-        if !is_official_relay(&settings.wormhole_base_url) {
-            let token = nonempty(settings.wormhole_token.as_deref()).or_else(|| {
-                if settings.wormhole_base_url == Settings::default().wormhole_base_url {
-                    nonempty(std::env::var("WORMHOLE_TOKEN").ok().as_deref())
-                } else {
-                    None
-                }
-            });
-            if let Some(token) = token {
-                command.env("WORMHOLE_TOKEN", token);
-            }
-        }
-        if settings.custom_session_enabled {
-            if let Some(id) = nonempty(Some(&settings.custom_session_id)) {
-                command.args(["--wormhole-session", &id]);
-            }
-        }
     }
     #[cfg(windows)]
     {
@@ -408,7 +371,6 @@ pub fn host_client_profile(app: AppHandle) -> Result<Option<Value>, String> {
         "mode": if remote { "relay" } else { "lan" },
         "address": settings[if remote { "clientRemoteServer" } else { "clientLanUrl" }],
         "code": settings["clientRemoteSession"],
-        "token": settings["clientRemoteToken"],
         "deviceName": settings["hostName"],
         "deviceType": "desktop",
     })))
@@ -456,11 +418,6 @@ pub fn host_save_settings(app: AppHandle, settings: Value) -> Result<bool, Strin
     let dir = data_dir(&app)?;
     let mut document = document(&dir)?;
     let new = settings.as_object().ok_or("Invalid Horizon settings")?;
-    if new.get("wormholeBaseUrl").is_some_and(|url| url != &document["settings"]["wormholeBaseUrl"])
-        && new.get("wormholeToken").is_none_or(Value::is_null)
-    {
-        document["settings"]["wormholeToken"] = Value::Null;
-    }
     let mut changed = false;
     for key in [
         "hostName",
@@ -468,7 +425,6 @@ pub fn host_save_settings(app: AppHandle, settings: Value) -> Result<bool, Strin
         "lanPort",
         "wormholeEnabled",
         "wormholeBaseUrl",
-        "wormholeToken",
         "vpnEnabled",
     ] {
         let Some(value) = new.get(key).filter(|value| !value.is_null()) else {

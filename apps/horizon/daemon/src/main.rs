@@ -98,9 +98,6 @@ struct AppState {
     ws_bind_addrs: Vec<IpAddr>,
     port: u16,
     wormhole_url: Option<String>,
-    wormhole_token: Option<String>,
-    wormhole_requested_session: Option<String>,
-    wormhole_has_token: bool,
     lan_client_count: AtomicUsize,
     /// Number of Voyagers currently subscribed via Wormhole. PTY output is
     /// only uploaded to the relay while this is > 0, so a Horizon that is
@@ -251,7 +248,7 @@ const MAX_HISTORY_BYTES: usize = 1024 * 1024;
 struct PendingPairing {
     request_id: String,
     #[serde(skip)]
-    relay_pairing_id: Option<String>,
+    relay_pairing_id: String,
     device_key: Option<String>,
     device_name: String,
     requested_at: String,
@@ -358,8 +355,6 @@ struct HeadlessCliConfig {
 #[serde(rename_all = "camelCase")]
 struct HeadlessWormholeConfig {
     url: String,
-    token: Option<String>,
-    code: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -368,7 +363,6 @@ struct RuntimeSummary {
     host_name: String,
     lan_ws: String,
     wormhole_url: Option<String>,
-    wormhole_code: Option<String>,
     log_path: PathBuf,
 }
 
@@ -487,12 +481,6 @@ async fn run_server(
         ws_bind_addrs: websocket_bind_ips(config.bind, config.vpn_ws_bind),
         port: config.port,
         wormhole_url: config.wormhole_url.clone(),
-        wormhole_token: config.wormhole_token.clone(),
-        wormhole_requested_session: config.custom_session.clone(),
-        wormhole_has_token: config
-            .wormhole_token
-            .as_ref()
-            .is_some_and(|v| !v.trim().is_empty()),
         lan_client_count: AtomicUsize::new(0),
         wormhole_subscriber_count: AtomicUsize::new(0),
         wormhole_offset_stream: AtomicBool::new(false),
@@ -542,17 +530,7 @@ async fn run_server(
 
     if let Some(wormhole_url) = config.wormhole_url.clone() {
         let state_for_wormhole = state.clone();
-        let wormhole_token = config.wormhole_token.clone();
-        let custom_session = config.custom_session.clone();
-        tokio::spawn(async move {
-            run_wormhole(
-                state_for_wormhole,
-                wormhole_url,
-                wormhole_token,
-                custom_session,
-            )
-            .await;
-        });
+        tokio::spawn(run_wormhole(state_for_wormhole, wormhole_url));
     }
 
     // Start VPN server if enabled (retry with backoff so macOS helper startup
@@ -682,7 +660,6 @@ impl RuntimeSummary {
             host_name: config.host_name.clone(),
             lan_ws: format!("ws://{}:{}/ws", config.bind, config.port),
             wormhole_url: config.wormhole_url.clone(),
-            wormhole_code: config.custom_session.clone(),
             log_path: daemon_log_path(data_dir),
         }
     }
@@ -718,8 +695,6 @@ async fn run_headless_cli(args: Vec<String>) -> Result<(), String> {
     let mut config = parse_args(server_args.clone())?;
     if headless_config.wormhole.is_none() && !args_include_wormhole(&options.server_args) {
         config.wormhole_url = None;
-        config.wormhole_token = None;
-        config.custom_session = None;
     }
     if should_save_config {
         save_headless_config(&config_path, &headless_config)?;
@@ -811,7 +786,6 @@ async fn run_headless_background(config: &Config, server_args: &[String]) -> Res
         .stderr(Stdio::from(log_err));
     if config.wormhole_url.is_none() {
         command.env_remove("WORMHOLE_URL");
-        command.env_remove("WORMHOLE_TOKEN");
     }
     configure_background_process(&mut command);
     let mut child = command
@@ -832,7 +806,6 @@ async fn run_headless_background(config: &Config, server_args: &[String]) -> Res
         host_name: config.host_name.clone(),
         lan_ws: format!("ws://{}:{}/ws", config.bind, config.port),
         wormhole_url: config.wormhole_url.clone(),
-        wormhole_code: config.custom_session.clone(),
         log_path,
     };
     print_runtime_summary(&summary, HeadlessLaunchMode::Background);
@@ -936,10 +909,9 @@ fn print_runtime_summary(summary: &RuntimeSummary, mode: HeadlessLaunchMode) {
     println!("PID: {}", summary.pid);
     println!("Host: {}", summary.host_name);
     println!("LAN: {}", summary.lan_ws);
-    match (&summary.wormhole_url, &summary.wormhole_code) {
-        (Some(url), Some(code)) => println!("Wormhole: {url} (code: {code})"),
-        (Some(url), None) => println!("Wormhole: {url}"),
-        (None, _) => println!("Wormhole: disabled"),
+    match &summary.wormhole_url {
+        Some(url) => println!("Wormhole: {url}"),
+        None => println!("Wormhole: disabled"),
     }
     println!("Log: {}", summary.log_path.display());
     println!();
@@ -970,17 +942,7 @@ fn prompt_headless_config(
             .map(|w| w.url.as_str())
             .unwrap_or(DEFAULT_WORMHOLE_URL);
         let url = prompt_line("Wormhole URL", Some(existing_url))?;
-        let token = prompt_optional_value(
-            "Wormhole token (optional)",
-            existing_wormhole.as_ref().and_then(|w| w.token.as_deref()),
-            false,
-        )?;
-        let code = prompt_optional_value(
-            "Wormhole code/session (optional)",
-            existing_wormhole.as_ref().and_then(|w| w.code.as_deref()),
-            true,
-        )?;
-        Some(HeadlessWormholeConfig { url, token, code })
+        Some(HeadlessWormholeConfig { url })
     } else {
         None
     };
@@ -1038,35 +1000,6 @@ fn prompt_yes_no(label: &str, default: bool) -> Result<bool, String> {
     }
 }
 
-fn prompt_optional_value(
-    label: &str,
-    existing: Option<&str>,
-    show_existing: bool,
-) -> Result<Option<String>, String> {
-    match existing {
-        Some(value) if show_existing && !value.is_empty() => {
-            print!("{label} [{value}; '-' clears]: ")
-        }
-        Some(_) => print!("{label} [configured; blank keeps, '-' clears]: "),
-        None => print!("{label}: "),
-    }
-    io::stdout()
-        .flush()
-        .map_err(|e| format!("failed to flush stdout: {e}"))?;
-    let mut line = String::new();
-    io::stdin()
-        .read_line(&mut line)
-        .map_err(|e| format!("failed to read input: {e}"))?;
-    let value = line.trim();
-    if value.is_empty() {
-        Ok(existing.map(ToString::to_string))
-    } else if value == "-" {
-        Ok(None)
-    } else {
-        Ok(Some(value.to_string()))
-    }
-}
-
 fn headless_config_to_args(config: &HeadlessCliConfig) -> Vec<String> {
     let mut args = vec![
         "--bind".to_string(),
@@ -1080,12 +1013,6 @@ fn headless_config_to_args(config: &HeadlessCliConfig) -> Vec<String> {
         if !wormhole.url.trim().is_empty() {
             args.extend(["--wormhole-url".to_string(), wormhole.url.clone()]);
         }
-        if let Some(token) = &wormhole.token {
-            args.extend(["--wormhole-token".to_string(), token.clone()]);
-        }
-        if let Some(code) = &wormhole.code {
-            args.extend(["--wormhole-session".to_string(), code.clone()]);
-        }
     }
     args
 }
@@ -1094,10 +1021,6 @@ fn args_include_wormhole(args: &[String]) -> bool {
     args.iter().any(|arg| {
         arg == "--wormhole-url"
             || arg.starts_with("--wormhole-url=")
-            || arg == "--wormhole-token"
-            || arg.starts_with("--wormhole-token=")
-            || arg == "--wormhole-session"
-            || arg.starts_with("--wormhole-session=")
     })
 }
 
@@ -1434,9 +1357,6 @@ pub(crate) fn test_app_state() -> Arc<AppState> {
         ws_bind_addrs: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
         port: 9527,
         wormhole_url: None,
-        wormhole_token: None,
-        wormhole_requested_session: None,
-        wormhole_has_token: false,
         lan_client_count: AtomicUsize::new(0),
         wormhole_subscriber_count: AtomicUsize::new(0),
         wormhole_offset_stream: AtomicBool::new(false),
@@ -1503,8 +1423,6 @@ async fn status_handler(
             "url": state.wormhole_url,
             "connected": wormhole.connected,
             "sessionId": wormhole.session_id,
-            "requestedSession": state.wormhole_requested_session,
-            "hasToken": state.wormhole_has_token,
             "lastErrorKind": wormhole.last_error_kind,
             "lastError": wormhole.last_error,
             "lastErrorAt": wormhole.last_error_at,
@@ -1578,11 +1496,7 @@ async fn pairing_approve(
     };
 
     let original_device_key = pending.device_key.clone();
-    let assigned_key = if pending.relay_pairing_id.is_some() {
-        generate_device_key()
-    } else {
-        pending.device_key.clone().unwrap_or_else(generate_device_key)
-    };
+    let assigned_key = generate_device_key();
 
     if remember {
         let now = now_iso8601();
@@ -1610,7 +1524,7 @@ async fn pairing_approve(
     send_pairing_response(
         &state,
         original_device_key.as_deref(),
-        pending.relay_pairing_id.as_deref(),
+        &pending.relay_pairing_id,
         true,
         Some(&assigned_key),
     )
@@ -1635,7 +1549,7 @@ async fn pairing_reject(
     };
 
     send_pairing_response(
-        &state, pending.device_key.as_deref(), pending.relay_pairing_id.as_deref(), false, None,
+        &state, pending.device_key.as_deref(), &pending.relay_pairing_id, false, None,
     ).await;
     (StatusCode::OK, "ok").into_response()
 }
@@ -1669,13 +1583,9 @@ async fn paired_devices_delete(
     }
     *devices = retained;
     drop(devices);
-    let managed = state.wormhole_state.lock().await.session_id.as_deref()
-        .is_some_and(|id| id.starts_with("BH-"));
-    if managed {
-        if let Some(tx) = state.wormhole_sender.lock().await.as_ref() {
-            let msg = encode_json(json!({"type": "revoke_voyager", "deviceKey": key}));
-            let _ = tx.send(tokio_tungstenite::tungstenite::Message::Text(msg));
-        }
+    if let Some(tx) = state.wormhole_sender.lock().await.as_ref() {
+        let msg = encode_json(json!({"type": "revoke_voyager", "deviceKey": key}));
+        let _ = tx.send(tokio_tungstenite::tungstenite::Message::Text(msg));
     }
     (StatusCode::OK, "ok").into_response()
 }
@@ -1683,7 +1593,7 @@ async fn paired_devices_delete(
 async fn send_pairing_response(
     state: &Arc<AppState>,
     device_key: Option<&str>,
-    relay_pairing_id: Option<&str>,
+    relay_pairing_id: &str,
     approved: bool,
     assigned_key: Option<&str>,
 ) {
@@ -5584,8 +5494,6 @@ struct Config {
     host_name: String,
     dev_mode: bool,
     wormhole_url: Option<String>,
-    wormhole_token: Option<String>,
-    custom_session: Option<String>,
     config_id: Option<String>,
     no_initial_session: bool,
     /// Enable VPN server.
@@ -5612,10 +5520,6 @@ fn parse_args(args: Vec<String>) -> Result<Config, String> {
     let mut wormhole_url = std::env::var("WORMHOLE_URL")
         .ok()
         .filter(|v| !v.trim().is_empty());
-    let mut wormhole_token = std::env::var("WORMHOLE_TOKEN")
-        .ok()
-        .filter(|v| !v.trim().is_empty());
-    let mut custom_session = None::<String>;
     let mut config_id = None::<String>;
     let mut no_initial_session = false;
     let mut vpn = false;
@@ -5663,17 +5567,8 @@ fn parse_args(args: Vec<String>) -> Result<Config, String> {
                 };
                 wormhole_url = Some(v);
             }
-            "--wormhole-token" => {
-                let Some(v) = it.next() else {
-                    return Err("--wormhole-token requires a value".to_string());
-                };
-                wormhole_token = Some(v);
-            }
-            "--wormhole-session" => {
-                let Some(v) = it.next() else {
-                    return Err("--wormhole-session requires a value".to_string());
-                };
-                custom_session = Some(v);
+            "--wormhole-token" | "--wormhole-session" => {
+                return Err("Wormhole now assigns its own credentials and session IDs; remove the obsolete option".into());
             }
             "--config-id" => {
                 let Some(v) = it.next() else {
@@ -5737,11 +5632,8 @@ fn parse_args(args: Vec<String>) -> Result<Config, String> {
             _ if arg.starts_with("--wormhole-url=") => {
                 wormhole_url = Some(arg.trim_start_matches("--wormhole-url=").to_string());
             }
-            _ if arg.starts_with("--wormhole-token=") => {
-                wormhole_token = Some(arg.trim_start_matches("--wormhole-token=").to_string());
-            }
-            _ if arg.starts_with("--wormhole-session=") => {
-                custom_session = Some(arg.trim_start_matches("--wormhole-session=").to_string());
+            _ if arg.starts_with("--wormhole-token=") || arg.starts_with("--wormhole-session=") => {
+                return Err("Wormhole now assigns its own credentials and session IDs; remove the obsolete option".into());
             }
             _ if arg.starts_with("--config-id=") => {
                 config_id = Some(arg.trim_start_matches("--config-id=").to_string());
@@ -5764,8 +5656,6 @@ fn parse_args(args: Vec<String>) -> Result<Config, String> {
         host_name,
         dev_mode,
         wormhole_url,
-        wormhole_token,
-        custom_session,
         config_id,
         no_initial_session,
         vpn,
@@ -5790,7 +5680,7 @@ fn usage() -> String {
         "",
         "Server options:",
         "  horizon-daemon [--bind IP] [--port PORT] [--shell PATH] [--host-name NAME] [--dev-mode]",
-        "                 [--wormhole-url WS_URL] [--wormhole-token TOKEN] [--wormhole-session SESSION] [--config-id ID]",
+        "                 [--wormhole-url WS_URL] [--config-id ID]",
         "                 [--no-initial-session]",
         "",
         "Starts the Horizon host core as a separate process.",
@@ -5799,7 +5689,7 @@ fn usage() -> String {
         "  ws://<bind>:<port>/ws",
         "",
         "Wormhole mode:",
-        "  Set WORMHOLE_URL (and optional WORMHOLE_TOKEN), or pass --wormhole-url/--wormhole-token.",
+        "  Set WORMHOLE_URL or pass --wormhole-url. Horizon registers for a session automatically.",
         "",
     ]
     .join("\n")
@@ -6525,14 +6415,9 @@ async fn wait_for_wg_netcheck_or_timeout(state: &Arc<AppState>) {
     let _ = tokio::time::timeout(WG_NETCHECK_VPN_CONFIG_WAIT, notified).await;
 }
 
-async fn run_wormhole(
-    state: Arc<AppState>,
-    base_url: String,
-    token: Option<String>,
-    custom_session: Option<String>,
-) {
+async fn run_wormhole(state: Arc<AppState>, base_url: String) {
     loop {
-        match connect_wormhole(&state, &base_url, token.clone(), custom_session.clone()).await {
+        match connect_wormhole(&state, &base_url).await {
             Ok(()) => {
                 warn!("wormhole connection ended, reconnecting");
             }
@@ -6549,10 +6434,7 @@ async fn run_wormhole(
             wh.connected = false;
         }
         {
-            let mut pending = state.pending_pairing.lock().await;
-            if pending.as_ref().is_some_and(|request| request.relay_pairing_id.is_some()) {
-                *pending = None;
-            }
+            *state.pending_pairing.lock().await = None;
         }
         // Reset subscriber count so stale counts don't suppress the PTY
         // stream after reconnect (session_assigned re-initialises it).
@@ -6576,35 +6458,22 @@ struct WormholeConnectError {
 async fn connect_wormhole(
     state: &Arc<AppState>,
     base_url: &str,
-    token: Option<String>,
-    custom_session: Option<String>,
 ) -> Result<(), WormholeConnectError> {
     use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::header::SEC_WEBSOCKET_PROTOCOL, Message};
 
-    let official = base_url.parse::<tokio_tungstenite::tungstenite::http::Uri>().ok()
-        .is_some_and(|uri| uri.scheme_str() == Some("wss")
-            && uri.host().is_some_and(|host| host.eq_ignore_ascii_case("wormhole.blackhole-ai.com"))
-            && uri.port_u16().unwrap_or(443) == 443
-            && uri.query().is_none()
-            && matches!(uri.path(), "/" | "/ws"));
-    let relay = if official { "wss://wormhole.blackhole-ai.com/ws" } else { base_url };
-    let managed = official || std::env::var("WORMHOLE_MANAGED_RELAY").as_deref() == Ok("1");
-    let (token, custom_session) = if managed { (None, None) } else { (token.as_deref(), custom_session.as_deref()) };
-    let url = build_wormhole_url(relay, token, custom_session).map_err(|e| {
-            WormholeConnectError {
-                kind: "invalid_url",
-                message: e,
-            }
-        })?;
-    let mut request = url.into_client_request().map_err(|error| classify_wormhole_ws_error(&error))?;
+    let relay = relay_endpoint(base_url).ok_or_else(|| WormholeConnectError {
+        kind: "invalid_url",
+        message: "Use a Wormhole WebSocket URL without credentials or query parameters".into(),
+    })?;
+    let mut request = format!("{relay}?role=horizon")
+        .into_client_request()
+        .map_err(|error| classify_wormhole_ws_error(&error))?;
     let endpoint = request.uri().authority().map(ToString::to_string).unwrap_or_default();
     info!("connecting wormhole: {endpoint}");
-    if managed {
-        request.headers_mut().insert(
-            SEC_WEBSOCKET_PROTOCOL,
-            relay_credential::PROTOCOL.parse().expect("valid relay subprotocol"),
-        );
-    }
+    request.headers_mut().insert(
+        SEC_WEBSOCKET_PROTOCOL,
+        relay_credential::PROTOCOL.parse().expect("valid relay subprotocol"),
+    );
 
     let connect_started_at = tokio::time::Instant::now();
     let connect = tokio_tungstenite::connect_async(request);
@@ -6623,52 +6492,49 @@ async fn connect_wormhole(
             });
         }
     };
-    let mut assignment = None;
-    if managed {
-        let credential = relay_credential::load(&state.data_dir, relay).map_err(|error| WormholeConnectError {
-            kind: "relay_credential",
-            message: error.to_string(),
-        })?;
-        let hello = encode_json(json!({"type": "relay_auth", "credential": credential}));
-        ws.send(Message::Text(hello)).await.map_err(|error| classify_wormhole_ws_error(&error))?;
-        let result = tokio::time::timeout(RELAY_CONNECT_TIMEOUT, ws.next()).await;
-        let Ok(Some(Ok(Message::Text(text)))) = result else {
-            return Err(WormholeConnectError {
-                kind: "relay_auth",
-                message: "Wormhole did not assign a session".into(),
-            });
-        };
-        let response: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-        if response["type"] != "session_assigned" {
-            if response["code"] == "invalid_relay_credential" && credential.is_some() {
-                relay_credential::invalidate(&state.data_dir).map_err(|error| WormholeConnectError {
-                    kind: "relay_credential",
-                    message: error.to_string(),
-                })?;
-            }
-            return Err(WormholeConnectError {
-                kind: "relay_auth",
-                message: match response["code"].as_str() {
-                    Some("invalid_relay_credential") => "Wormhole rejected this Horizon's saved credential",
-                    Some("session_in_use") => "This Horizon already has an active relay connection",
-                    _ => "Wormhole did not assign a session",
-                }.into(),
-            });
-        }
-        if credential.is_none() {
-            let Some(secret) = response["relayCredential"].as_str() else {
-                return Err(WormholeConnectError {
-                    kind: "relay_auth",
-                    message: "Wormhole did not issue a Horizon credential".into(),
-                });
-            };
-            relay_credential::save(&state.data_dir, relay, secret).map_err(|error| WormholeConnectError {
+    let credential = relay_credential::load(&state.data_dir, &relay).map_err(|error| WormholeConnectError {
+        kind: "relay_credential",
+        message: error.to_string(),
+    })?;
+    let hello = encode_json(json!({"type": "relay_auth", "credential": credential}));
+    ws.send(Message::Text(hello)).await.map_err(|error| classify_wormhole_ws_error(&error))?;
+    let result = tokio::time::timeout(RELAY_CONNECT_TIMEOUT, ws.next()).await;
+    let Ok(Some(Ok(Message::Text(text)))) = result else {
+        return Err(WormholeConnectError {
+            kind: "relay_auth",
+            message: "Wormhole did not assign a session".into(),
+        });
+    };
+    let response: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    if response["type"] != "session_assigned" {
+        if response["code"] == "invalid_relay_credential" && credential.is_some() {
+            relay_credential::invalidate(&state.data_dir).map_err(|error| WormholeConnectError {
                 kind: "relay_credential",
                 message: error.to_string(),
             })?;
         }
-        assignment = Some(Message::Text(text));
+        return Err(WormholeConnectError {
+            kind: "relay_auth",
+            message: match response["code"].as_str() {
+                Some("invalid_relay_credential") => "Wormhole rejected this Horizon's saved credential",
+                Some("session_in_use") => "This Horizon already has an active relay connection",
+                _ => "Wormhole did not assign a session",
+            }.into(),
+        });
     }
+    if credential.is_none() {
+        let Some(secret) = response["relayCredential"].as_str() else {
+            return Err(WormholeConnectError {
+                kind: "relay_auth",
+                message: "Wormhole did not issue a Horizon credential".into(),
+            });
+        };
+        relay_credential::save(&state.data_dir, &relay, secret).map_err(|error| WormholeConnectError {
+            kind: "relay_credential",
+            message: error.to_string(),
+        })?;
+    }
+
 
     {
         let mut wh = state.wormhole_state.lock().await;
@@ -6704,9 +6570,7 @@ async fn connect_wormhole(
     let _sender_guard = SenderGuard {
         state: state.clone(),
     };
-    if let Some(message) = assignment {
-        let _ = handle_wormhole_incoming(state, message, &mut write).await;
-    }
+    let _ = handle_wormhole_incoming(state, Message::Text(text), &mut write).await;
 
     // Send host info immediately (best-effort).
     let _ = write
@@ -6829,7 +6693,7 @@ async fn handle_wormhole_incoming(
                 "voyager_disconnect" => {
                     if let Some(id) = value["pairingId"].as_str() {
                         let mut pending = state.pending_pairing.lock().await;
-                        if pending.as_ref().and_then(|request| request.relay_pairing_id.as_deref()) == Some(id) {
+                        if pending.as_ref().map(|request| request.relay_pairing_id.as_str()) == Some(id) {
                             *pending = None;
                         }
                     }
@@ -7087,7 +6951,7 @@ async fn handle_voyager_connect_wormhole(
         tokio_tungstenite::tungstenite::Message,
     >,
 ) {
-    let relay_pairing_id = value["pairingId"].as_str().map(str::to_owned);
+    let Some(relay_pairing_id) = value["pairingId"].as_str() else { return };
     let device_key = value
         .get("deviceKey")
         .and_then(|v| v.as_str())
@@ -7167,7 +7031,7 @@ async fn handle_voyager_connect_wormhole(
     }
     let pending = PendingPairing {
         request_id: generate_device_key(),
-        relay_pairing_id,
+        relay_pairing_id: relay_pairing_id.to_owned(),
         device_key,
         device_name,
         requested_at: now_iso8601(),
@@ -7178,79 +7042,45 @@ async fn handle_voyager_connect_wormhole(
     info!("pairing pending (waiting for local approval)");
 }
 
-fn build_wormhole_url(
-    base_url: &str,
-    token: Option<&str>,
-    session: Option<&str>,
-) -> Result<String, String> {
-    build_wormhole_socket_url(base_url, token, session, "horizon", "/ws")
-}
-
-fn build_wormhole_socket_url(
-    base_url: &str,
-    token: Option<&str>,
-    session: Option<&str>,
-    role: &str,
-    path: &str,
-) -> Result<String, String> {
-    // base_url is typically like: ws://host:6666/ws
-    // It may already have query parameters.
-    let mut parts = base_url.splitn(2, '?');
-    let base = parts.next().unwrap_or(base_url);
-    let existing = parts.next();
-    let target_base = if let Some((prefix, _)) = base.rsplit_once('/') {
-        format!("{prefix}{path}")
-    } else {
-        return Err(format!("invalid wormhole base URL: {base_url}"));
+fn relay_endpoint(base_url: &str) -> Option<String> {
+    use tokio_tungstenite::tungstenite::http::Uri;
+    let uri = base_url.trim().parse::<Uri>().ok()?;
+    let scheme = uri.scheme_str()?;
+    let authority = uri.authority()?;
+    if !matches!(scheme, "ws" | "wss") || uri.query().is_some() || authority.as_str().contains('@') {
+        return None;
+    }
+    let authority = match (scheme, authority.port_u16()) {
+        ("wss", Some(443)) | ("ws", Some(80)) => authority.host(),
+        _ => authority.as_str(),
+    }.to_ascii_lowercase();
+    let path = match uri.path() {
+        "" | "/" => "/ws",
+        path => path,
     };
-
-    let mut query: Vec<(String, String)> = Vec::new();
-    if let Some(existing) = existing {
-        for pair in existing.split('&') {
-            if pair.trim().is_empty() {
-                continue;
-            }
-            let mut kv = pair.splitn(2, '=');
-            let k = kv.next().unwrap_or("").to_string();
-            let v = kv.next().unwrap_or("").to_string();
-            if !k.is_empty() {
-                query.push((k, v));
-            }
-        }
-    }
-
-    query.retain(|(key, _)| key != "role" && key != "session" && key != "token");
-    query.push(("role".to_string(), role.to_string()));
-    if let Some(session) = session {
-        if !session.trim().is_empty() {
-            query.push(("session".to_string(), session.to_string()));
-        }
-    }
-    if let Some(token) = token {
-        if !token.trim().is_empty() {
-            query.push(("token".to_string(), token.to_string()));
-        }
-    }
-
-    let q = query
-        .into_iter()
-        .map(|(k, v)| format!("{k}={}", url_escape(&v)))
-        .collect::<Vec<_>>()
-        .join("&");
-    Ok(format!("{target_base}?{q}"))
+    Some(format!("{scheme}://{authority}{path}"))
 }
 
-fn url_escape(input: &str) -> String {
-    // Minimal escape for query values; enough for tokens/ids.
-    input
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{:02X}", b),
-        })
-        .collect()
+#[cfg(test)]
+mod relay_endpoint_tests {
+    use super::relay_endpoint;
+
+    #[test]
+    fn relay_endpoint_preserves_custom_paths_and_canonicalizes_default_ports() {
+        assert_eq!(
+            relay_endpoint("wss://wormhole.blackhole-ai.com:443/").as_deref(),
+            Some("wss://wormhole.blackhole-ai.com/ws"),
+        );
+        assert_eq!(
+            relay_endpoint("ws://[::1]:80/relay").as_deref(),
+            Some("ws://[::1]/relay"),
+        );
+        assert_eq!(
+            relay_endpoint("wss://example.com:8443/relay").as_deref(),
+            Some("wss://example.com:8443/relay"),
+        );
+        assert!(relay_endpoint("wss://example.com/ws?token=obsolete").is_none());
+    }
 }
 
 fn generate_device_key() -> String {

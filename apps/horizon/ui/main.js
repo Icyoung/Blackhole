@@ -1,5 +1,4 @@
 import './style.css';
-import {isManagedRelay} from '../../../packages/terminal/transport/connection.js';
 
 export function mountHorizonControls({
   $, invoke, connection, desktopMac, settingsWindow, isClientMode, profileAddress, groupId,
@@ -8,15 +7,10 @@ export function mountHorizonControls({
 }) {
   let pairingRequest;
 
-  const updateRelayTokenField = () => {
-    $('host-relay-token-label').hidden = isManagedRelay($('host-relay-address').value.trim());
-  };
-  $('host-relay-address').addEventListener('input', updateRelayTokenField);
-
   function hostSessionId(state) {
-    const {connected, sessionId, requestedSession} = state?.wormhole ?? {};
+    const {connected, sessionId} = state?.wormhole ?? {};
     const registered = Boolean(connected && sessionId);
-    return {code: registered ? sessionId : requestedSession, registered};
+    return {code: registered ? sessionId : undefined, registered};
   }
 
   $('host-connect-info').onclick = async () => {
@@ -32,7 +26,7 @@ export function mountHorizonControls({
     $('host-connection-heading').textContent = state?.hostName || 'Horizon Host';
     $('host-connection-subtitle').textContent = registered ? 'Remote and LAN access' : 'Local network access';
     $('host-connection-session-row').hidden = !code;
-    $('host-connection-session-label').textContent = registered ? 'Session ID' : 'Configured Session ID';
+    $('host-connection-session-label').textContent = 'Session ID';
     $('host-connection-session').textContent = code || '';
     $('host-connection-url').textContent = url || '';
     $('host-connection-url-label').textContent = exposed ? 'LAN URL' : 'Loopback URL';
@@ -72,14 +66,12 @@ export function mountHorizonControls({
       $('host-port').value = settings.lanPort;
       $('host-relay').checked = settings.wormholeEnabled;
       $('host-relay-address').value = settings.wormholeBaseUrl;
-      $('host-relay-token').value = '';
-      updateRelayTokenField();
       $('host-vpn').checked = settings.vpnEnabled;
       $('vpn-approval').hidden = await invoke('host_vpn_helper', {openSettings: false}).catch(() => null) !== 'requiresApproval';
       const current = await invoke('host_status').catch(() => null);
-      const {code, registered} = hostSessionId(current);
+      const {code} = hostSessionId(current);
       $('host-session-code-row').hidden = !code;
-      $('host-session-code-label').textContent = registered ? 'Session ID' : 'Configured Session ID';
+      $('host-session-code-label').textContent = 'Session ID';
       $('host-session-code').value = code || '';
       const canRestart = current?.tauriManaged === true;
       $('host-restart').disabled = !canRestart;
@@ -99,10 +91,8 @@ export function mountHorizonControls({
       lanPort: Number($('host-port').value),
       wormholeEnabled: $('host-relay').checked,
       wormholeBaseUrl: $('host-relay-address').value.trim(),
-      wormholeToken: $('host-relay-token-label').hidden ? null : $('host-relay-token').value || null,
       vpnEnabled: $('host-vpn').checked,
     }});
-    $('host-relay-token').value = '';
     if (result) {
       if (settingsWindow) await notifySettings({type: 'saved'});
       else status('Host settings saved · restart Horizon daemon to apply');

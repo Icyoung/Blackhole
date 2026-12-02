@@ -32,7 +32,6 @@ On Windows, the daemon uses ConPTY (Windows 10+). If you don’t pass `--shell`,
 ```bash
 cd apps/horizon/daemon
 WORMHOLE_URL=ws://your-wormhole-host:6666/ws \
-WORMHOLE_TOKEN=your-secret-token \
 cargo run --locked --bin horizon-daemon -- --dev-mode
 ```
 
