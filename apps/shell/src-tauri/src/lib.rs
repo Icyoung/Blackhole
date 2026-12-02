@@ -1,6 +1,5 @@
 #[path = "../../../horizon/native/host.rs"]
 mod host;
-#[path = "../../../horizon/native/settings_window.rs"]
 mod settings_window;
 mod voyager;
 mod vpn;
@@ -86,13 +85,13 @@ pub fn run() {
                     .with_input_accessory_view_builder(|_| None)
                     .build()?;
             }
+            #[cfg(target_os = "macos")]
+            if let Some(window) = _app.get_webview_window("main") {
+                host::align_window_buttons(&window);
+            }
             #[cfg(desktop)]
             if host::is_horizon(_app.handle()) {
                 host::restore_bookmarks();
-                #[cfg(target_os = "macos")]
-                if let Some(window) = _app.get_webview_window("main") {
-                    host::align_window_buttons(&window);
-                }
                 let show = MenuItem::with_id(_app, "show", "Show Horizon", true, None::<&str>)?;
                 let settings = MenuItem::with_id(_app, "settings", "Settings", true, None::<&str>)?;
                 let quit = MenuItem::with_id(_app, "quit", "Quit Horizon", true, None::<&str>)?;
@@ -116,7 +115,7 @@ pub fn run() {
                         }
                     }
                     "settings" => {
-                        let _ = settings_window::host_open_settings_window(app.clone(), None);
+                        let _ = settings_window::open_settings_window(app.clone(), None);
                     }
                     "quit" => app.exit(0),
                     _ => {}
@@ -126,23 +125,25 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|_window, _event| {
-            #[cfg(desktop)]
-            if host::is_horizon(_window.app_handle()) {
-                #[cfg(target_os = "macos")]
-                if matches!(_window.label(), "main" | settings_window::SETTINGS)
-                    && matches!(
-                        _event,
-                        tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_)
-                    )
-                {
-                    if let Some(window) = _window.app_handle().get_webview_window(_window.label()) {
-                        host::align_window_buttons(&window);
-                    }
+            #[cfg(target_os = "macos")]
+            if matches!(_window.label(), "main" | settings_window::SETTINGS)
+                && matches!(
+                    _event,
+                    tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_)
+                )
+            {
+                if let Some(window) = _window.app_handle().get_webview_window(_window.label()) {
+                    host::align_window_buttons(&window);
                 }
-                if _window.label() == "main" {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = _event {
+            }
+            #[cfg(desktop)]
+            if _window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = _event {
+                    if host::is_horizon(_window.app_handle()) {
                         api.prevent_close();
                         let _ = _window.hide();
+                    } else if let Some(settings) = _window.app_handle().get_webview_window(settings_window::SETTINGS) {
+                        let _ = settings.close();
                     }
                 }
             }
@@ -150,9 +151,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             product,
             system_appearance,
-            settings_window::host_open_settings_window,
-            settings_window::host_close_settings_window,
-            settings_window::host_settings_window_changed,
+            settings_window::open_settings_window,
+            settings_window::close_settings_window,
+            settings_window::settings_window_changed,
             host::host_endpoint,
             host::host_client_profile,
             host::host_restart,

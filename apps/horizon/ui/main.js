@@ -1,7 +1,7 @@
 import './style.css';
 
 export function mountHorizonControls({
-  $, invoke, connection, desktopMac, settingsWindow, isClientMode, profileAddress, groupId,
+  $, invoke, connection, desktopMac, settingsWindow, openConnectionStatus, isClientMode, profileAddress, groupId,
   openDialog, closeDialog, openSettings, closeSettings, notifySettings,
   iconButton, folderName, status, openProfile,
 }) {
@@ -13,7 +13,7 @@ export function mountHorizonControls({
     return {code: registered ? sessionId : undefined, registered};
   }
 
-  $('host-connect-info').onclick = async () => {
+  $('sidebar-connection').onclick = async () => {
     if (isClientMode()) {
       $('connection-info').click();
       return;

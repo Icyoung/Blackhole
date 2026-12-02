@@ -179,6 +179,29 @@ test('real Horizon daemon supports old clients, PTY size, raw history and reconn
   legacy.socket.close();
 });
 
+test('a daemon launcher preference does not disable color in Unix PTYs', {
+  skip: !binary || process.platform === 'win32',
+}, async t => {
+  const env = {...await sandbox(t), NO_COLOR: '1', TERM: 'dumb', SHELL: '/bin/sh'};
+  const {ws} = await endpoint(t, env, await freePort());
+  const lan = wire(t, ws);
+  const {sessions: [sessionId]} = await lan.next(msg => msg.type === 'session_list', 'session catalog');
+  await lan.snapshot(sessionId);
+  lan.socket.send(frame(Frame.stdin, sessionId, encoder.encode(
+    "printf 'workspace-color:%s:%s:%s\\n' \"$TERM\" \"$COLORTERM\" \"\${NO_COLOR-unset}\"; " +
+    "printf '\\033[38;2;215;119;87mcolor-probe\\033[0m\\n'; " +
+    "NO_COLOR=1 /bin/sh -c 'printf \"explicit-color:%s\\n\" \"$NO_COLOR\"'\r",
+  )));
+  let output = '';
+  while (!output.includes('explicit-color:1')) {
+    const message = await lan.next(msg => msg.type === Frame.offsetStdout && msg.id === sessionId, 'terminal color environment');
+    output += text.decode(message.bytes);
+  }
+  assert.match(output, /workspace-color:xterm-256color:truecolor:unset/);
+  assert(output.includes('\x1b[38;2;215;119;87mcolor-probe\x1b[0m'));
+  assert.match(output, /explicit-color:1/);
+});
+
 test('Voyager browses authorized Horizon folders and starts a group in the selected subfolder', {skip: !binary || process.platform === 'win32'}, async t => {
   const env = await sandbox(t);
   env.SHELL = '/bin/sh';

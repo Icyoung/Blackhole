@@ -139,8 +139,9 @@ generate_voyager_windows() {
 }
 
 generate_desktop_icons() {
-  render_desktop_png "$ROOT_DIR/apps/shell/src-tauri/icons/voyager.png" 256
-  render_desktop_png "$ROOT_DIR/apps/shell/src-tauri/icons/horizon-macos/AppIcon.appiconset/app_icon_256.png" 256
+  local icon_dir="$ROOT_DIR/apps/shell/src-tauri/icons"
+  render_desktop_png "$icon_dir/icon.png" 256
+  cp "$icon_dir/icon.png" "$icon_dir/voyager.png"
 }
 
 generate_landing() {

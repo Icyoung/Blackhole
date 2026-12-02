@@ -4,7 +4,7 @@ import {appendSessionTitle} from './session-label.js';
 const groupNameSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
 
 export function renderSessionGroups(list, {
-  workspace, search, connected, nativePhone, host, active, activeGroup,
+  workspace, search, connected, nativePhone, desktopWorkspace, host, active, activeGroup,
   expandedPhoneGroups, foldedGroups, selectGroup, selectSession, manage, showSidebar, redraw, createSession,
 }) {
   const available = connected || workspace.panes.size > 0;
@@ -26,7 +26,7 @@ export function renderSessionGroups(list, {
     const button = sessionLink(groupId, id, name);
     button.className = 'group-session-label';
     if (!nativePhone) button.ondblclick = () => manage('session', groupId, id);
-    if (host) session.oncontextmenu = event => {
+    if (desktopWorkspace) session.oncontextmenu = event => {
       event.preventDefault();
       manage('session', groupId, id);
     };
@@ -93,13 +93,13 @@ export function renderSessionGroups(list, {
     fold.disabled = searchingSessions;
     const menu = iconButton('more', 'Manage ' + group.name, () => manage('group', group.id));
     add.disabled = menu.disabled = !connected;
-    if (host) row.oncontextmenu = event => {
+    if (desktopWorkspace) row.oncontextmenu = event => {
       event.preventDefault();
       manage('group', group.id);
     };
     meta.append(add, menu);
     row.append(fold, label);
-    if (!host) {
+    if (!desktopWorkspace) {
       const count = document.createElement('span');
       count.className = 'group-count';
       count.textContent = String(ids.length);

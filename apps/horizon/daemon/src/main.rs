@@ -4289,6 +4289,8 @@ fn spawn_pty_session(
     }
     cmd.env("TERM", term);
     cmd.env("COLORTERM", "truecolor");
+    // The launcher's output preference does not belong to the interactive PTY.
+    cmd.env_remove("NO_COLOR");
     for foreign_var in [
         "TERM_PROGRAM",
         "TERM_PROGRAM_VERSION",

@@ -7,7 +7,7 @@ import {iconButton} from './icons.js';
 import {terminalCodexColors, terminalTextSymbols, terminalTheme} from './terminal-theme.js';
 
 export function mountTerminalPane({
-  container, id, fontSize, theme, keyboard, nativeIOS, fixClaudeMascot,
+  container, id, fontSize, theme, keyboard, nativeIOS,
   onClose, onFocus, onToggleGrid, onDragStart, onInput, modifyInput, onTitleChange, onSync,
 }) {
   const element = document.createElement('div');
@@ -39,7 +39,7 @@ export function mountTerminalPane({
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(body);
-  term.loadAddon(terminalTextSymbols({fixClaudeMascot}));
+  term.loadAddon(terminalTextSymbols());
   term.loadAddon(terminalCodexColors());
   if (term.textarea) term.textarea.inputMode = keyboard ? 'none' : 'text';
   element.hidden = true;

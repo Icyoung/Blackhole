@@ -1,93 +1,3 @@
-[data-product="horizon"] #terminal[data-grid] {
-  --grid-inset: 0px;
-  --grid-gap: calc(var(--workspace-gutter) * 0.6);
-  --grid-grip-hit: 10px;
-}
-/* ───────────────────────── Horizon sidebar ───────────────────────── */
-[data-product="horizon"] {
-  --host-rail-width: 52px;
-  --host-sidebar-width: 200px;
-  --host-sidebar-transition: 200ms cubic-bezier(.2, 0, 0, 1);
-  --host-titlebar-height: 44px;
-  --sidebar-toggle-start: 10px;
-  --sidebar-toggle-width: 32px;
-}
-[data-product="horizon"][data-mac] { --sidebar-toggle-start: 88px; }
-#host-sidebar { display: flex; flex-direction: column; width: var(--host-rail-width); flex: 0 0 auto; background: var(--surface); transition: width var(--host-sidebar-transition); }
-[data-sidebar="expanded"] #host-sidebar { width: var(--host-sidebar-width); }
-.window-drag { position: relative; height: var(--host-titlebar-height); flex: none; }
-#sidebar-toggle {
-  position: absolute;
-  z-index: 1;
-  inset-block-start: calc((var(--host-titlebar-height) - var(--sidebar-toggle-width)) / 2);
-  inset-inline-start: var(--sidebar-toggle-start);
-  width: var(--sidebar-toggle-width);
-}
-#host-sidebar #group-navigation { min-width: 0; min-height: 0; overflow: hidden; }
-#host-sidebar .group-search { padding: 0 10px 8px 12px; }
-#host-sidebar .sidebar-footer { display: flex; align-items: center; gap: 2px; padding: 8px 10px 12px; overflow: hidden; }
-[data-sidebar="expanded"] #host-settings-button { margin-inline-end: auto; }
-[data-sidebar="expanded"] #rail-new-group { display: none; }
-:root:not([data-sidebar="expanded"]) #host-sidebar .sidebar-footer { flex-direction: column; align-items: center; gap: 4px; padding-top: 0; }
-:root:not([data-sidebar="expanded"]) #host-sidebar :is(.group-search, #cycle-theme, .group-sessions, .group-row, .no-groups) { display: none; }
-:root:not([data-sidebar="expanded"]) #host-sidebar #group-list { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 0 12px; scrollbar-width: none; }
-:root:not([data-sidebar="expanded"]) #host-sidebar #group-list::-webkit-scrollbar { display: none; }
-:root:not([data-sidebar="expanded"]) #host-sidebar .group-item { flex: none; border: 0; border-radius: 0; padding: 0; margin: 0; background: transparent; }
-button.group-avatar {
-  position: relative;
-  display: block;
-  width: 32px;
-  height: 32px;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
-  background: var(--variant);
-  box-shadow: none;
-  color: var(--secondary);
-  padding: 0 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: center;
-  font-size: 12.5px;
-  font-weight: 700;
-}
-button.group-avatar:not(:disabled):hover { background: var(--hover); color: inherit; }
-.group-avatar[aria-current="true"], .group-avatar[aria-current="true"]:not(:disabled):hover { color: inherit; background: var(--bright); border-color: var(--border); }
-.group-avatar:focus-visible { outline-offset: -2px; }
-[data-sidebar="expanded"] #host-sidebar .group-avatar { display: none; }
-
-/* ───────────────────────── Horizon workspace ───────────────────────── */
-[data-product="horizon"] .workspace { background: var(--surface); }
-[data-product="horizon"] .voyager-header { display: none; }
-[data-product="horizon"] .terminal-toolbar { height: var(--host-titlebar-height); padding: 6px 12px 6px 0; gap: 6px; border: 0; }
-[data-product="horizon"][data-mac] .terminal-toolbar { transition: padding-inline-start var(--host-sidebar-transition); }
-[data-product="horizon"][data-mac][data-sidebar="rail"] .terminal-toolbar {
-  padding-inline-start: calc(var(--sidebar-toggle-start) + var(--sidebar-toggle-width) + 8px - var(--host-rail-width));
-}
-[data-product="horizon"] #tabs { gap: 4px; }
-[data-product="horizon"] .tab { height: 30px; }
-[data-product="horizon"] :is(.tab, .group-session) { border: 0; box-shadow: none; }
-[data-product="horizon"] :is(.tab, .group-session):not([data-active]) { background: transparent; }
-[data-product="horizon"] :is(.tab, .group-session):not([data-active]):hover { color: var(--secondary); }
-[data-product="horizon"] :is(.tab, .group-session)[data-active] { background: var(--pressed); }
-[data-product="horizon"] :is(#new, #grid, #grid-menu) { width: 30px; height: 30px; }
-[data-product="horizon"] #grid[aria-pressed="true"] .icon { width: 14px; height: 14px; }
-[data-product="horizon"]:not([data-has-sessions]) #tabs { flex: 0; }
-[data-product="horizon"]:not([data-has-sessions]) #new { width: auto; padding: 0 10px; margin-right: auto; gap: 5px; }
-[data-product="horizon"]:not([data-has-sessions]) #new span { display: inline; font-size: 12px; font-weight: 500; }
-[data-product="horizon"] #terminal {
-  --workspace-gutter: 12px;
-  padding: 12px 10px 10px 14px;
-  margin: 0 var(--workspace-gutter) var(--workspace-gutter) 0;
-  overflow: hidden;
-  border: 1px solid var(--subtle);
-  border-radius: var(--radius-lg);
-  background: var(--terminal);
-  box-shadow: var(--shadow-md);
-}
-[data-product="horizon"] #terminal[data-grid] { padding: 0; border: 0; background: var(--surface); box-shadow: none; }
-[data-product="horizon"] #empty h1 { font-size: 15px; margin: 16px 0 5px; }
-[data-product="horizon"] #empty p { color: var(--muted); font-size: 12.5px; }
-[data-product="horizon"] #quick-actions { margin: 0 12px 12px 0; border: 1px solid var(--subtle); border-radius: var(--radius-lg); }
 #pairing-dialog { width: min(408px, calc(100% - 24px)); padding: 24px; }
 #pairing-dialog .welcome-icon { width: 42px; height: 42px; border-radius: 12px; box-shadow: none; background: var(--surface); }
 #pairing-dialog .welcome-icon .icon { width: 20px; height: 20px; }
@@ -152,33 +62,10 @@ dialog label.host-toggle { display: flex; align-items: center; justify-content: 
   [data-product="horizon"] #settings-content { padding-inline: 14px; }
 }
 
-[data-settings-window] :is(.workspace, #host-sidebar) { display: none !important; }
-[data-settings-window][data-product="horizon"] #settings-dialog {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-height: none;
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-[data-settings-window][data-mac] #settings-dialog > .dialog-heading button { display: none; }
-#settings-window-drag { display: none; }
-[data-settings-window][data-product="horizon"] #settings-window-drag {
-  display: block;
-  position: absolute;
-  z-index: 1;
-  inset: 0 52px auto 0;
-  height: 40px;
-}
-[data-settings-window][data-mac] #settings-window-drag { inset-inline: 76px 0; }
 /* ───────────────────────── Horizon connection info ───────────────────────── */
 #host-connection-dialog { width: min(380px, calc(100% - 24px)); padding: 22px; }
 #host-connection-dialog .dialog-heading > div { flex: 1; min-width: 0; }
 #host-connection-dialog h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#host-connection-heading:focus { outline: none; }
 #host-connection-caption { margin: 16px 0 12px; color: var(--muted); font-size: 13px; line-height: 1.45; }
 .host-connection-fields { padding: 3px; border: 1px solid var(--subtle); border-radius: var(--radius-lg); background: var(--surface); }
 .key-copy-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 5px 7px 9px; }
@@ -190,7 +77,3 @@ dialog label.host-toggle { display: flex; align-items: center; justify-content: 
 #host-connection-dialog footer button { min-width: 84px; }
 #host-connection-config { background: transparent; border-color: transparent; box-shadow: none; color: var(--secondary); }
 #host-connection-config:not(:disabled):hover { color: inherit; }
-[data-product="horizon"] .group-item { --session-border: 0px; }
-@media (max-width: 599px) {
-  [data-sidebar="expanded"] #host-sidebar { width: min(var(--host-sidebar-width), 36.8vw); }
-}
