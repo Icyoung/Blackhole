@@ -10,6 +10,6 @@
   "app": { "windows": [{ "title": "Voyager" }] },
   "bundle": {
     "icon": ["icons/voyager.png"],
-    "android": { "minSdkVersion": 24, "versionCode": 20261202 }
+    "android": { "minSdkVersion": 24, "versionCode": 20261203 }
   }
 }

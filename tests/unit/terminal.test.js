@@ -206,12 +206,14 @@ test('Pinyin offers exact phrases and fallback characters with the consumed pref
   assert.deepEqual(pinyinCandidates(dictionary, '你'), []);
 });
 
-test('Wormhole URL uses the existing protocol and keeps credentials out of saved addresses', () => {
-  const url = connectionUrl({mode: 'relay', address: 'wss://relay.example', code: 'ABC123', token: 'test token', deviceKey: 'test key', deviceName: '测试', deviceType: 'web'});
+test('all relay URLs keep credentials out of query parameters', () => {
+  const url = connectionUrl({mode: 'relay', address: 'wss://relay.example', code: 'BH-EXAMPLE', token: 'test token', deviceKey: 'test key', deviceName: '测试', deviceType: 'web'});
   assert.equal(url.pathname, '/ws');
   assert.equal(url.searchParams.get('role'), 'voyager');
-  assert.equal(url.searchParams.get('session'), 'ABC123');
-  assert.equal(url.searchParams.get('device_key'), 'test key');
+  assert.equal(url.searchParams.get('session'), 'BH-EXAMPLE');
+  assert(!url.searchParams.has('device_key'));
+  assert(!url.searchParams.has('token'));
+  assert.throws(() => connectionUrl({mode: 'relay', address: 'wss://relay.example', code: 'ABC123'}));
   assert.equal(url.searchParams.get('device_name'), '测试');
   assert.throws(() => connectionUrl({mode: 'lan', address: 'ws://test/xyz?token=secret'}));
   assert.throws(() => connectionUrl({mode: 'lan', address: 'https://test'}));
@@ -253,7 +255,7 @@ test('managed Voyager presents and refreshes its grant inside the WebSocket', t 
     connection.disconnect();
     globalThis.WebSocket = previous;
   });
-  connection.connect({mode: 'relay', address: DEFAULT_RELAY, code: 'BH-EXAMPLE', relayCredential: 'saved-grant'});
+  connection.connect({mode: 'relay', address: 'wss://custom-relay.example/ws', code: 'BH-EXAMPLE', relayCredential: 'saved-grant'});
   socket.readyState = FixtureSocket.OPEN;
   socket.onopen();
   assert.equal(socket.protocol, 'blackhole-relay-v1');
@@ -273,7 +275,11 @@ test('WireGuard promotion requires a verified tunnel peer and falls back to the 
     readyState = 0;
     sent = [];
 
-    constructor(url) { this.url = String(url); sockets.push(this); }
+    constructor(url, protocol) {
+      this.url = String(url);
+      this.protocol = protocol;
+      sockets.push(this);
+    }
     open() { this.readyState = FixtureSocket.OPEN; this.onopen?.(); }
     message(data) { this.onmessage?.({data}); }
     send(data) { this.sent.push(data); }
@@ -294,7 +300,7 @@ test('WireGuard promotion requires a verified tunnel peer and falls back to the 
   });
   t.after(() => connected.disconnect());
 
-  connected.connect({mode: 'relay', address: 'wss://relay.example/ws', code: 'ABCDEF', deviceType: 'desktop', deviceKey: 'device fixture'});
+  connected.connect({mode: 'relay', address: 'wss://relay.example/ws', code: 'BH-EXAMPLE', deviceType: 'desktop', deviceKey: 'device fixture'});
   const [relay] = sockets;
   relay.open();
   relay.message(JSON.stringify({type: 'pairing_result', approved: true}));

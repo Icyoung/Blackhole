@@ -49,7 +49,8 @@ are managed in the separate Blackhole-internal repository.
 Conventional commits: `feat(horizon):`, `fix(voyager):`, `chore:`, etc.
 
 ## Environment Variables
-- `WORMHOLE_TOKEN` - Auth token (required)
+- `WORMHOLE_MANAGED_KEY` - Persistent relay signing key (required)
+- `WORMHOLE_ADMIN_TOKEN` - Optional separate credential for Wormhole session administration
 - `PORT` - Server port (default: 6666)
 - `WORMHOLE_NETCHECK_HOST` / `WORMHOLE_NETCHECK_PORT` - UDP netcheck
 

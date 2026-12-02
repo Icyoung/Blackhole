@@ -63,7 +63,6 @@ async function sandbox(t) {
   delete env.WORMHOLE_TOKEN;
   delete env.WORMHOLE_ADMIN_TOKEN;
   delete env.WORMHOLE_MANAGED_KEY;
-  delete env.WORMHOLE_MANAGED_RELAY;
   delete env.BLACKHOLE_DEV;
   delete env.HORIZON_VPN_HELPER_SOCKET;
   t.after(() => rm(home, {recursive: true, force: true}));
@@ -237,11 +236,13 @@ test('Voyager browses authorized Horizon folders and starts a group in the selec
   assert.equal((await request('group_create', {name: 'Revoked', folder}, 'group_error')).code, 'invalid_folder');
 });
 
-test('local Wormhole gate declines, approves, remembers and forwards a PTY stream', {skip: !binary || !relayBinary}, async t => {
+test('self-hosted Wormhole declines, approves, remembers and forwards a PTY stream', {skip: !binary || !relayBinary}, async t => {
   const relayPort = await freePort();
   const relayEnv = await sandbox(t);
-  const token = 'migration-local-fixture';
-  service(t, relayBinary, [], {...relayEnv, PORT: String(relayPort), WORMHOLE_TOKEN: token, WORMHOLE_NETCHECK_HOST: '127.0.0.1'});
+  service(t, relayBinary, [], {
+    ...relayEnv, PORT: String(relayPort), WORMHOLE_MANAGED_KEY: randomBytes(32).toString('hex'),
+    WORMHOLE_NETCHECK_HOST: '127.0.0.1',
+  });
   const relay = 'ws://127.0.0.1:' + relayPort + '/ws';
   await retry(async () => (await fetch('http://127.0.0.1:' + relayPort + '/health')).ok, 'local Wormhole relay');
 
@@ -250,12 +251,14 @@ test('local Wormhole gate declines, approves, remembers and forwards a PTY strea
   const data = join(env.HOME, '.blackhole', 'horizon');
   await Promise.all([mkdir(folderRoot), mkdir(data, {recursive: true})]);
   await writeFile(join(data, 'folder_bookmarks.json'), JSON.stringify({bookmarks: [{path: folderRoot}]}));
-  const {http} = await endpoint(t, {...env, WORMHOLE_URL: relay, WORMHOLE_TOKEN: token, WORMHOLE_NETCHECK_HOST: '127.0.0.1'}, await freePort());
+  const {http} = await endpoint(t, {...env, WORMHOLE_URL: relay, WORMHOLE_NETCHECK_HOST: '127.0.0.1'}, await freePort());
   const code = await retry(async () => (await (await fetch(http + '/status')).json()).wormhole?.sessionId, 'Horizon relay registration');
-  const profile = {mode: 'relay', address: relay, code, token, deviceName: 'Migration Voyager', deviceType: 'web'};
+  const profile = {mode: 'relay', address: relay, code, deviceName: 'Migration Voyager', deviceType: 'web'};
   const pending = () => retry(async () => (await (await fetch(http + '/pairing/pending')).json()).pending, 'pairing request');
 
-  const reject = wire(t, connectionUrl(profile));
+  const reject = wire(t, connectionUrl(profile), 'blackhole-relay-v1');
+  await once(reject.socket, 'open');
+  reject.command('relay_auth');
   assert.equal((await pending()).deviceName, 'Migration Voyager');
   assert((await fetch(http + '/pairing/reject', {method: 'POST'})).ok);
   assert.equal((await reject.next(msg => msg.type === 'pairing_result', 'rejected device')).approved, false);
@@ -301,10 +304,11 @@ test('local Wormhole gate declines, approves, remembers and forwards a PTY strea
   voyager.send(frame(Frame.stdin, id, encoder.encode("printf 'migrated-%s\\n' 'relay'\r")));
   await retry(() => messages.find(msg => msg.type === Frame.offsetStdout && text.decode(msg.bytes).includes('migrated-relay')), 'relayed PTY output');
 
-  const deviceKey = paired.deviceKey;
+  const {deviceKey, relayCredential} = paired;
+  assert(relayCredential);
   voyager.disconnect();
   messages.length = 0;
-  voyager.connect({...profile, deviceKey});
+  voyager.connect({...profile, relayCredential});
   await retry(() => messages.find(msg => msg.type === 'session_list'), 'remembered pairing').catch(async error => {
     const devices = await (await fetch(http + '/paired-devices')).json();
     const request = await (await fetch(http + '/pairing/pending')).json();
@@ -329,8 +333,12 @@ test('managed relay registers Horizon, scopes Voyager grants and revokes remembe
   await retry(async () => (await fetch(relayHttp + '/health')).ok, 'managed relay');
   assert.equal((await fetch(relayHttp + '/sessions?token=' + legacy)).status, 401);
   assert.equal((await fetch(relayHttp + '/sessions?token=' + admin)).status, 200);
+  const oldClient = new WebSocket(relay + '?role=horizon&token=' + legacy);
+  t.after(() => oldClient.close());
+  await once(oldClient, 'error', {signal: AbortSignal.timeout(5000)});
 
-  const env = {...await sandbox(t), WORMHOLE_URL: relay, WORMHOLE_MANAGED_RELAY: '1'};
+
+  const env = {...await sandbox(t), WORMHOLE_URL: relay};
   let endpointInfo = await endpoint(t, env, await freePort());
   const registration = () => retry(async () => {
     const status = await (await fetch(endpointInfo.http + '/status')).json();

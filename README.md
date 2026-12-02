@@ -29,7 +29,7 @@ The host application that runs on the machine you want to access remotely. Provi
 - Native PTY implementation per platform
 - LAN mode (direct WebSocket connection)
 - Wormhole mode (NAT traversal via relay)
-- 6-character session ID for easy pairing
+- Relay-issued session IDs for pairing
 - Device pairing with approval workflow
 - Built-in Voyager client for remote access to other hosts
 - Terminal groups for session organization
@@ -56,8 +56,8 @@ A Rust-based relay server that enables connections between Voyager and Horizon w
 
 **Features:**
 - WebSocket relay with binary protocol support
-- 6-character session ID assignment
-- Token-based authentication
+- Relay-issued session IDs
+- Session-scoped connection credentials
 - Device pairing workflow support
 - Admin API for session management
 - Docker deployment ready
@@ -112,7 +112,8 @@ existing App Group and Network Extension capabilities. See
 
 ```bash
 cd services/wormhole
-WORMHOLE_TOKEN=your-secret-token cargo run
+export WORMHOLE_MANAGED_KEY=$(openssl rand -hex 32)
+cargo run
 ```
 
 ### 4. Run Horizon (Headless, no GUI) - Optional
@@ -144,9 +145,10 @@ For the official relay, copy the session ID from Horizon, enter it in Voyager,
 and approve the device in Horizon. The apps use the official address and manage
 their connection credentials automatically.
 
-For a self-hosted relay, configure its address in both apps. If the server sets
-`WORMHOLE_TOKEN`, enter it in each app's relay settings. Connect Horizon to obtain
-the session ID, then enter that ID in Voyager and approve the pairing in Horizon.
+For a self-hosted relay, set a persistent `WORMHOLE_MANAGED_KEY` on the server
+and configure its WebSocket address in both apps. Pair using the same Session ID
+and Horizon approval flow. Keep the signing key across restarts so saved
+credentials stay valid.
 
 ## License
 
