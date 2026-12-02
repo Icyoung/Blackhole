@@ -28,9 +28,7 @@ const binaryDir = resolve('src-tauri/binaries');
 const deploymentEnv = mac ? {...process.env, MACOSX_DEPLOYMENT_TARGET: '13.0'} : process.env;
 const bundle = {
   externalBin: [],
-  icon: [role === 'voyager'
-    ? resolve('src-tauri/icons/voyager.png')
-    : resolve('src-tauri/icons/horizon-macos/AppIcon.appiconset/app_icon_256.png')],
+  icon: [resolve('src-tauri/icons/icon.png')],
 };
 if (mac) bundle.macOS = {entitlements: resolve(role === 'horizon'
   ? '../horizon/native/macos/Horizon.entitlements'
@@ -117,27 +115,23 @@ const config = {
     beforeBuildCommand: 'npm --prefix ../.. run build -- ' + (role === 'horizon' ? '--mode horizon ' : '') + '--outDir dist-' + role,
   },
   bundle,
-  app: {windows: [{
-    title: name, width: 800, height: 600, minWidth: 440, minHeight: 320,
-    ...(mac && role === 'horizon' ? {
-      titleBarStyle: 'Overlay', hiddenTitle: true,
-    } : {}),
-  }]},
+  app: {
+    windows: [{
+      title: name, width: 800, height: 600, minWidth: 440, minHeight: 320,
+      ...(mac ? {titleBarStyle: 'Overlay', hiddenTitle: true} : {}),
+    }],
+    security: {capabilities: [{
+      identifier: 'desktop-window',
+      windows: ['main', 'settings-window'],
+      permissions: [
+        'core:event:allow-listen', 'core:event:allow-unlisten',
+        'core:window:allow-start-dragging', 'core:window:allow-internal-toggle-maximize',
+      ],
+    }]},
+  },
 };
-if (role === 'horizon') {
-  config.app.security = {capabilities: [{
-    identifier: 'horizon-window',
-    windows: ['main', 'horizon-settings'],
-    permissions: [
-      'core:event:allow-listen', 'core:event:allow-unlisten',
-      'core:window:allow-start-dragging', 'core:window:allow-internal-toggle-maximize',
-    ],
-  }]};
-}
 if (role === 'voyager') {
-  config.app.security = {
-    csp: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost ws: wss:; object-src 'none'; frame-src 'none'; base-uri 'none'",
-  };
+  config.app.security.csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost ws: wss:; object-src 'none'; frame-src 'none'; base-uri 'none'";
 }
 const bundles = mac ? ['--bundles', 'app'] : [];
 const targetArgs = universal ? ['--target', target] : [];

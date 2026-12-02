@@ -1,7 +1,7 @@
 import {mountTerminalPane} from '../../../packages/terminal/ui/terminal-pane.js';
 import '../../../packages/terminal/ui/style.css';
 import {Frame, frame, hex, resize} from '../../../packages/terminal/transport/protocol.js';
-import {TerminalConnection, DEFAULT_RELAY} from '../../../packages/terminal/transport/connection.js';
+import {TerminalConnection, DEFAULT_RELAY, connectionUrl} from '../../../packages/terminal/transport/connection.js';
 import {mountTerminalTouch} from '../../../packages/terminal/ui/terminal-touch.js';
 import {mountKeyboard} from '../../../packages/terminal/ui/keyboard.js';
 import {mountVoyagerView} from '../../voyager/ui/mount-view.js';
@@ -17,9 +17,9 @@ import {automaticColumns, dropSide, effectiveLayout, equalizeGrid, fallbackLayou
 const $ = id => document.getElementById(id);
 const invoke = window.__TAURI__?.core.invoke;
 const nativeEvents = window.__TAURI__?.event;
-const settingsWindow = window.__BLACKHOLE_SETTINGS_WINDOW === true;
+const settingsRequest = window.__BLACKHOLE_SETTINGS_WINDOW;
+const settingsWindow = Boolean(settingsRequest);
 const root = document.documentElement;
-const desktopMac = !!invoke && navigator.userAgent.includes('Macintosh');
 const iosDevice = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const nativeIOS = !!invoke && iosDevice;
@@ -27,6 +27,8 @@ const nativeIPhone = nativeIOS && navigator.userAgent.includes('iPhone');
 const nativeAndroid = !!invoke && /Android/i.test(navigator.userAgent);
 const nativeAndroidPhone = nativeAndroid && /Mobile/i.test(navigator.userAgent);
 const nativePhone = nativeIPhone || nativeAndroidPhone;
+const desktopWorkspace = !!invoke && !nativeIOS && !nativeAndroid;
+const desktopMac = desktopWorkspace && navigator.userAgent.includes('Macintosh');
 const mobileDevice = iosDevice || navigator.userAgent.includes('Android');
 if (nativeIOS) {
   const viewport = document.querySelector('meta[name="viewport"]');
@@ -64,6 +66,7 @@ let phoneSessionOrigin;
 let narrowSidebarExpanded = false;
 let fitTask;
 let vpn;
+let vpnSupported = false;
 let authorizedProfile;
 let horizonUI;
 let draggedSession;
@@ -129,7 +132,16 @@ function status(message) {
   $('save-connection').lastChild.textContent = nativePhone ? 'Save' : connected ? 'Apply & Reconnect' : 'Connect';
   for (const id of ['new', 'new-compact', 'empty-new', 'new-group']) $(id).disabled = !connected;
   const notice = $('connection-notice');
-  if (host) $('rail-new-group').disabled = !connected;
+  if (desktopWorkspace) {
+    $('rail-new-group').disabled = !connected;
+    if (!host || hostClientMode) {
+      const button = $('sidebar-connection');
+      const label = 'Connection status · ' + $('status').textContent;
+      button.setAttribute('aria-label', label);
+      button.title = label;
+      setIcon(button, connected || pending ? 'wifi' : 'wifiOff');
+    }
+  }
   notice.hidden = !pairing && !/unable|refused|declined|offline|protocol error/i.test(message);
   notice.toggleAttribute('data-pairing', pairing);
   $('notice-text').textContent = pairing ? 'Authorizing connection…' : message;
@@ -246,7 +258,7 @@ function updateNavigation() {
   const connected = connection.connected;
   if (nativePhone) $('phone-create').disabled = !connected;
   updateSessionRows(list, () => renderSessionGroups(list, {
-    workspace, search: $('group-search').value, connected, nativePhone, host, active, activeGroup,
+    workspace, search: $('group-search').value, connected, nativePhone, desktopWorkspace, host, active, activeGroup,
     expandedPhoneGroups, foldedGroups, selectGroup: chooseSession, selectSession: chooseSidebarSession,
     manage: openSessionDialog, showSidebar: () => setSidebarExpanded(true), redraw: updateNavigation,
     createSession(groupId) {
@@ -268,7 +280,7 @@ function chooseSidebarSession(groupId, id) {
     search.blur();
   } else if (fromSearch) search.value = '';
   chooseSession(groupId, id, !nativePhone);
-  if (fromSearch && host) {
+  if (fromSearch && desktopWorkspace) {
     const list = $('group-list');
     list.querySelector('.group-item[data-active] .group-session[data-active]')
       ?.scrollIntoView({block: 'nearest', inline: 'nearest'});
@@ -289,6 +301,13 @@ function updateTabs() {
   const tabs = $('tabs');
   root.toggleAttribute('data-has-sessions', ids.length > 0);
   root.toggleAttribute('data-multiple-sessions', ids.length > 1);
+  if (desktopWorkspace) {
+    const groupName = workspace.groups.find(group => group.id === activeGroup)?.name ?? 'Groups and sessions';
+    const label = active ? groupName + ' / ' + titleFor(active, ids.indexOf(active)) : groupName;
+    $('focus-session-label').textContent = label;
+    $('focus-session-picker').title = label;
+    $('focus-session-picker').setAttribute('aria-label', 'Choose group or session · ' + label);
+  }
   if (nativePhone) {
     renderSessionTitle($('phone-session-title'), active ? titleFor(active, ids.indexOf(active)) : 'Terminal');
     updateNavigation();
@@ -640,7 +659,7 @@ function add(id) {
   const pane = mountTerminalPane({
     container: $('terminal-panes'), id,
     fontSize: preferences.fontSize, theme: root.dataset.theme,
-    keyboard: preferences.keyboard, nativeIOS, fixClaudeMascot: !host || hostClientMode,
+    keyboard: preferences.keyboard, nativeIOS,
     onClose: () => closeSession(id),
     onFocus: () => { if (id !== active) select(id); },
     onToggleGrid: () => { active = id; $('grid').click(); },
@@ -777,7 +796,7 @@ function applyTheme() {
   if (nativeAndroid) {
     invoke('system_appearance', {dark: root.dataset.theme === 'dark'}).catch(() => {});
   }
-  if (host) setIcon($('cycle-theme'), {light: 'sun', dark: 'moon', system: 'monitor'}[theme] ?? 'sun');
+  if (desktopWorkspace) setIcon($('cycle-theme'), {light: 'sun', dark: 'moon', system: 'monitor'}[theme] ?? 'sun');
   if (nativePhone) {
     const toggle = $('phone-theme-toggle');
     const dark = root.dataset.theme === 'dark';
@@ -796,9 +815,9 @@ function clearThemePreview() {
 }
 
 function updateSidebar() {
-  const expanded = host && narrowWindow.matches ? narrowSidebarExpanded : preferences.sidebar;
+  if (!desktopWorkspace) return;
+  const expanded = narrowWindow.matches ? narrowSidebarExpanded : preferences.sidebar;
   root.dataset.sidebar = expanded ? 'expanded' : 'rail';
-  if (!host) return;
   $('sidebar-toggle').setAttribute('aria-expanded', String(expanded));
   const action = expanded ? 'Collapse sidebar' : 'Expand sidebar';
   $('sidebar-toggle').setAttribute('aria-label', action);
@@ -848,14 +867,15 @@ function openDialog(dialog) {
       title.setAttribute('autofocus', '');
     }
   }
+  const initialFocus = dialog.querySelector('[autofocus]');
   if (typeof dialog.showModal === 'function') {
     dialog.showModal();
+    if (initialFocus && document.activeElement !== initialFocus) initialFocus.focus({preventScroll: true});
   } else {
     dialog.setAttribute('open', '');
     dialog.dataset.fallback = '';
     dialog.setAttribute('role', 'dialog');
-    const initialFocus = dialog.querySelector('[autofocus]') ?? dialog.querySelector('input, select, button');
-    initialFocus?.focus();
+    (initialFocus ?? dialog.querySelector('input, select, button'))?.focus({preventScroll: true});
   }
 }
 
@@ -866,7 +886,7 @@ function closeDialog(dialog) {
 }
 
 function closeSettings() {
-  if (settingsWindow) return invoke('host_close_settings_window');
+  if (settingsWindow) return invoke('close_settings_window');
   clearThemePreview();
   closeDialog($('settings-dialog'));
 }
@@ -874,7 +894,7 @@ function closeSettings() {
 $('settings-dialog').addEventListener('close', clearThemePreview);
 
 function notifySettings(update) {
-  return invoke('host_settings_window_changed', {update});
+  return invoke('settings_window_changed', {update});
 }
 
 document.querySelectorAll('[data-close]').forEach(button => {
@@ -924,14 +944,15 @@ function triggerConnect() {
 
 for (const id of ['connection-button', 'empty-connect', 'status-connect', 'phone-connection-action']) $(id).onclick = triggerConnect;
 $('cancel-connection').onclick = disconnect;
-$('connection-info').onclick = () => {
+function openConnectionStatus() {
   if (nativePhone) return openSettings('connection');
   $('connection-target').textContent = currentProfile?.mode === 'relay'
     ? 'Session ' + (currentProfile.code || '—')
     : currentProfile?.address || 'Direct Local Network (LAN)';
   $('status-connect').hidden = nativePhone;
   openDialog($('connection-dialog'));
-};
+}
+$('connection-info').onclick = openConnectionStatus;
 $('paste-code').onclick = async () => {
   try {
     const text = await navigator.clipboard.readText();
@@ -956,24 +977,30 @@ $('connect').onsubmit = async event => {
     deviceType: deviceType(),
   };
   try {
+    profile.code = profile.code.toUpperCase();
+    connectionUrl(profile);
     if (profile.mode === 'relay') {
-      profile.code = profile.code.toUpperCase();
       const credentials = await loadRelayCredentials(profile);
       profile.deviceKey = credentials.deviceKey;
       profile.publicKey = credentials.publicKey;
       profile.relayCredential = credentials.relayCredential;
     }
     if (settingsWindow) await notifySettings({type: 'connect', profile});
-    else openProfile(profile);
-    if (nativePhone) writeStore('connection-paused', false);
-    const {deviceKey, publicKey, relayCredential, ...saved} = profile;
-    writeStore('profile', saved);
+    else applyConnectionProfile(profile);
     await closeSettings();
     $('connection-error').textContent = '';
   } catch (error) {
     $('connection-error').textContent = error instanceof Error ? error.message : 'Unable to load the connection';
   }
 };
+
+function applyConnectionProfile(profile) {
+  openProfile(profile);
+  setProfileFields(profile);
+  if (nativePhone) writeStore('connection-paused', false);
+  const {deviceKey, publicKey, relayCredential, ...saved} = profile;
+  writeStore('profile', saved);
+}
 
 function saveAppearance() {
   writeStore('appearance', preferences);
@@ -1008,6 +1035,7 @@ if (nativeAndroidPhone) {
 }
 
 $('groups-button').onclick = () => openDialog($('groups-dialog'));
+$('focus-session-picker').onclick = () => openDialog($('groups-dialog'));
 $('phone-groups-entry').onclick = () => {
   if (nativePhone) returnToPhoneGroups();
   else openDialog($('groups-dialog'));
@@ -1031,7 +1059,7 @@ function setSidebarExpanded(expanded) {
 }
 function onWindowWidthChange() {
   narrowSidebarExpanded = false;
-  if (host) updateSidebar();
+  updateSidebar();
 }
 if (narrowWindow.addEventListener) narrowWindow.addEventListener('change', onWindowWidthChange);
 else narrowWindow.addListener(onWindowWidthChange);
@@ -1052,7 +1080,20 @@ $('focus-mode').onclick = () => {
   $('focus-mode').setAttribute('aria-label', label);
   $('focus-mode').setAttribute('aria-pressed', String(focused));
   $('focus-mode').title = label;
-  if (nativeIOS) closeDialog($('groups-dialog'));
+  const dialog = $('groups-dialog');
+  if (desktopWorkspace) {
+    const navigation = $('group-navigation');
+    closeDialog(dialog);
+    dialog.toggleAttribute('data-workspace-picker', focused);
+    if (focused) {
+      dialog.append(navigation);
+    } else {
+      const sidebar = $('workspace-sidebar');
+      sidebar.insertBefore(navigation, sidebar.querySelector('footer'));
+    }
+  } else if (nativeIOS) {
+    closeDialog(dialog);
+  }
 };
 document.addEventListener('keydown', event => {
   if (draggedPane?.started && event.key === 'Escape') {
@@ -1067,7 +1108,7 @@ document.addEventListener('keydown', event => {
   const key = event.key.toLowerCase();
   const control = event.shiftKey
     ? (key === 'm' && !nativePhone ? 'grid' : undefined)
-    : (host ? {b: 'sidebar-toggle', ',': 'host-settings-button', t: 'new'}[key] : undefined);
+    : (desktopWorkspace ? {b: 'sidebar-toggle', ',': 'sidebar-settings', t: 'new'}[key] : undefined);
   if (!control || document.querySelector('dialog[open]')) return;
   event.preventDefault();
   $(control).click();
@@ -1422,7 +1463,7 @@ function updateSettingsPage() {
   const client = mode === 'client';
   const section = hostSettingsSections[mode];
   const showConnection = client && section === 'connection';
-  const showVpn = !host && showConnection && !!vpn;
+  const showVpn = !host && showConnection && vpnSupported;
   $('connect').hidden = !showConnection;
   $('settings-form').hidden = showConnection && !showVpn;
   if (host) $('host-settings').hidden = client || hostClientMode;
@@ -1497,10 +1538,13 @@ $('compact-setting').onchange = () => {
 };
 $('voyager-vpn').onchange = () => {
   preferences.vpn = $('voyager-vpn').checked;
-  if (!preferences.vpn) vpn?.stop();
-  else if (authorizedProfile) vpn?.prepare(authorizedProfile);
+  applyVpnPreference();
   saveAppearance();
 };
+function applyVpnPreference() {
+  if (!preferences.vpn) vpn?.stop();
+  else if (authorizedProfile) vpn?.prepare(authorizedProfile);
+}
 colorScheme.addEventListener?.('change', () => {
   if ((themePreview ?? preferences.theme) === 'system') applyTheme();
 });
@@ -1514,9 +1558,9 @@ function selectSettingsPage(page) {
 }
 
 async function openSettings(page) {
-  if (host && !settingsWindow && nativeEvents) {
+  if (desktopWorkspace && !settingsWindow && nativeEvents) {
     try {
-      await invoke('host_open_settings_window', {page});
+      await invoke('open_settings_window', {request: {page, connected: connection.connected}});
       return;
     } catch (error) {
       status(String(error));
@@ -1533,8 +1577,12 @@ async function openSettings(page) {
   $('compact-setting').checked = preferences.compact;
   $('voyager-vpn').checked = preferences.vpn;
   selectSettingsPage(page);
-  if (settingsWindow) $('settings-dialog').setAttribute('open', '');
-  else openDialog($('settings-dialog'));
+  if (settingsWindow) {
+    $('settings-dialog').setAttribute('open', '');
+    $('host-page-title').focus({preventScroll: true});
+  } else {
+    openDialog($('settings-dialog'));
+  }
   if (host && !hostClientMode) await horizonUI.loadSettings();
 }
 $('settings-button').onclick = () => openSettings();
@@ -1574,29 +1622,32 @@ function handleSettings({payload}) {
     case 'closed':
       clearThemePreview();
       break;
-    case 'appearance':
+    case 'appearance': {
+      const previousVpn = preferences.vpn;
       for (const key of Object.keys(defaults)) {
         if (typeof payload.appearance?.[key] === typeof defaults[key]) preferences[key] = payload.appearance[key];
       }
       writeStore('appearance', preferences);
       applyAppearance();
+      if (previousVpn !== preferences.vpn) applyVpnPreference();
       break;
+    }
     case 'saved':
       status('Host settings saved · restart Horizon daemon to apply');
       break;
     case 'restart':
-      horizonUI.restartHost();
+      horizonUI?.restartHost();
       break;
     case 'connect':
       try {
-        openProfile(payload.profile);
-        hostClientMode = true;
+        applyConnectionProfile(payload.profile);
+        if (host) hostClientMode = true;
       } catch (error) {
         status(String(error));
       }
       break;
     case 'openFolder':
-      horizonUI.openFolderSession(payload.path).catch(error => status(String(error)));
+      horizonUI?.openFolderSession(payload.path).catch(error => status(String(error)));
   }
 }
 
@@ -1609,6 +1660,14 @@ function setProfileFields(profile) {
   setConnectionMode();
 }
 
+function applySettingsRequest({page, connected}) {
+  $('save-connection').lastChild.textContent = connected ? 'Apply & Reconnect' : 'Connect';
+  if (page) {
+    selectSettingsPage(page);
+    $('host-page-title').focus({preventScroll: true});
+  }
+}
+
 async function start() {
   await document.fonts?.load('13px "JetBrains Mono"').catch(() => {});
   const name = invoke ? await invoke('product') : 'Voyager';
@@ -1617,51 +1676,56 @@ async function start() {
   hostClientMode = !!hostProfile;
   root.dataset.product = host ? 'horizon' : 'voyager';
   root.toggleAttribute('data-mac', desktopMac);
+  root.toggleAttribute('data-desktop-workspace', desktopWorkspace);
+  if (desktopWorkspace) {
+    const sidebar = $('workspace-sidebar');
+    sidebar.hidden = false;
+    sidebar.insertBefore($('group-navigation'), sidebar.querySelector('footer'));
+    $('sidebar-toggle').onclick = () => setSidebarExpanded(root.dataset.sidebar !== 'expanded');
+    $('cycle-theme').onclick = cycleTheme;
+    $('rail-new-group').onclick = $('new-group').onclick;
+    $('sidebar-settings').onclick = () => openSettings();
+    $('sidebar-connection').onclick = openConnectionStatus;
+    $('grid-menu').before($('focus-mode'));
+  }
   if (import.meta.env.MODE === 'horizon' && host) {
     const {mountHorizonControls} = await import('../../horizon/ui/main.js');
     horizonUI = mountHorizonControls({
-      $, invoke, connection, desktopMac, settingsWindow,
+      $, invoke, connection, desktopMac, settingsWindow, openConnectionStatus,
       isClientMode: () => hostClientMode, profileAddress: () => currentProfile?.address,
       groupId: () => activeGroup, openDialog, closeDialog, openSettings, closeSettings, notifySettings,
       iconButton, folderName, status, openProfile,
     });
-    $('host-sidebar').hidden = false;
-    $('sidebar-toggle').onclick = () => setSidebarExpanded(root.dataset.sidebar !== 'expanded');
-    $('cycle-theme').onclick = cycleTheme;
-    $('rail-new-group').onclick = $('new-group').onclick;
-    $('host-settings-button').onclick = () => openSettings();
-    $('host-sidebar').insertBefore($('group-navigation'), $('host-sidebar').querySelector('footer'));
     $('host-appearance-description').hidden = false;
     $('host-theme-label').hidden = false;
     document.querySelector('[data-theme-choice="system"]').lastChild.textContent = 'Auto';
     hostSettingsMode = hostClientMode ? 'client' : 'server';
   }
   else {
-    mountVoyagerView({$, root, nativeIOS, nativePhone, nativeIPhone, openPhoneGroups, openRequestedGroups});
+    mountVoyagerView({$, root, nativeIOS, nativePhone, nativeIPhone, desktopWorkspace, openPhoneGroups, openRequestedGroups});
   }
   $('host-settings-nav').hidden = false;
+  if (!host && invoke) vpnSupported = await invoke('voyager_vpn_supported');
   updateSettingsPage();
   $('product').textContent = document.title = name;
   applyAppearance();
   if (settingsWindow) {
-    document.title = 'Horizon Settings';
+    document.title = name + ' Settings';
     setProfileFields(readStore('profile') ?? hostProfile);
     if (nativeEvents) {
-      await nativeEvents.listen('horizon-settings-page', ({payload}) => selectSettingsPage(payload));
+      await nativeEvents.listen('settings-window-opened', ({payload}) => applySettingsRequest(payload));
     }
-    await openSettings(window.__BLACKHOLE_SETTINGS_PAGE);
+    await openSettings(settingsRequest.page);
+    applySettingsRequest(settingsRequest);
     return;
   }
-  if (host && nativeEvents) await nativeEvents.listen('horizon-settings', handleSettings);
+  if (desktopWorkspace && nativeEvents) await nativeEvents.listen('settings-window-changed', handleSettings);
   if (host && !hostClientMode) {
     $('host-settings').hidden = false;
     await horizonUI.startHost();
     setInterval(horizonUI.pollPairing, 1800);
   } else {
-    if (!host && invoke && await invoke('voyager_vpn_supported')) {
-      vpn = new WireGuard({invoke, connection});
-      updateSettingsPage();
-    }
+    if (vpnSupported) vpn = new WireGuard({invoke, connection});
     $('connection-button').hidden = nativePhone;
     if (nativePhone) setIcon($('save-connection'), 'save');
     status('Disconnected');

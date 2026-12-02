@@ -14,8 +14,16 @@
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
-    [[NSColor colorWithWhite:0.60 alpha:1.0] setFill];
-    [[NSBezierPath bezierPathWithOvalInRect:self.bounds] fill];
+    NSRect bounds = self.bounds;
+    CGFloat diameter = MIN(14.0, MIN(NSWidth(bounds), NSHeight(bounds)));
+    NSRect circle = NSMakeRect(NSMidX(bounds) - diameter / 2,
+                               NSMidY(bounds) - diameter / 2, diameter, diameter);
+    const CGFloat edge = 205.0 / 255.0;
+    const CGFloat fill = 216.0 / 255.0;
+    [[NSColor colorWithSRGBRed:edge green:edge blue:edge alpha:1.0] setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:circle] fill];
+    [[NSColor colorWithSRGBRed:fill green:fill blue:fill alpha:1.0] setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(circle, 0.5, 0.5)] fill];
 }
 @end
 

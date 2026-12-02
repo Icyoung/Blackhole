@@ -2,12 +2,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-pub(crate) const SETTINGS: &str = "horizon-settings";
+pub(crate) const SETTINGS: &str = "settings-window";
+const CHANGED: &str = "settings-window-changed";
+#[cfg(desktop)]
+const OPENED: &str = "settings-window-opened";
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsPage {
     Network,
+    Connection,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+pub struct SettingsRequest {
+    page: Option<SettingsPage>,
+    #[serde(default)]
+    connected: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -22,38 +33,28 @@ pub enum SettingsChange {
     OpenFolder { path: String },
 }
 
-fn horizon(app: &AppHandle) -> Result<(), String> {
-    if crate::host::is_horizon(app) {
-        Ok(())
-    } else {
-        Err("This operation requires Horizon".into())
-    }
-}
-
 #[cfg(desktop)]
-fn show(app: &AppHandle, page: Option<SettingsPage>) -> tauri::Result<()> {
+fn show(app: &AppHandle, request: SettingsRequest) -> tauri::Result<()> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
 
     if let Some(window) = app.get_webview_window(SETTINGS) {
         window.show()?;
-        if let Some(page) = page {
-            window.emit("horizon-settings-page", page)?;
-        }
+        window.emit(OPENED, request)?;
         window.set_focus()?;
         return Ok(());
     }
+    let title = if crate::host::is_horizon(app) {
+        "Horizon Settings"
+    } else {
+        "Voyager Settings"
+    };
+    let initial = serde_json::json!(request);
     let builder = WebviewWindowBuilder::new(app, SETTINGS, WebviewUrl::App("index.html".into()))
-        .title("Horizon Settings")
+        .title(title)
         .inner_size(760.0, 620.0)
         .min_inner_size(510.0, 420.0)
         .center()
-        .initialization_script("window.__BLACKHOLE_SETTINGS_WINDOW = true;");
-    let builder = match page {
-        Some(SettingsPage::Network) => {
-            builder.initialization_script("window.__BLACKHOLE_SETTINGS_PAGE = 'network';")
-        }
-        None => builder,
-    };
+        .initialization_script(format!("window.__BLACKHOLE_SETTINGS_WINDOW = {initial};"));
     // A titled NSWindow clips the whole webview to the system window corners.
     #[cfg(target_os = "macos")]
     let builder = builder
@@ -68,50 +69,52 @@ fn show(app: &AppHandle, page: Option<SettingsPage>) -> tauri::Result<()> {
     let handle = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
-            let _ = handle.emit_to("main", SETTINGS, SettingsChange::Closed);
+            let _ = handle.emit_to("main", CHANGED, SettingsChange::Closed);
         }
     });
     window.set_focus()
 }
 
 #[tauri::command]
-pub fn host_open_settings_window(app: AppHandle, page: Option<SettingsPage>) -> Result<(), String> {
-    horizon(&app)?;
+pub fn open_settings_window(
+    app: AppHandle,
+    request: Option<SettingsRequest>,
+) -> Result<(), String> {
     #[cfg(desktop)]
     {
         let handle = app.clone();
         app.run_on_main_thread(move || {
-            if let Err(error) = show(&handle, page) {
-                eprintln!("Unable to open Horizon settings: {error}");
+            if let Err(error) = show(&handle, request.unwrap_or_default()) {
+                eprintln!("Unable to open settings: {error}");
             }
         })
         .map_err(|error| error.to_string())
     }
     #[cfg(not(desktop))]
     {
-        let _ = page;
-        Err("Horizon settings require a desktop window".into())
+        let _ = (app, request);
+        Err("Settings require a desktop window".into())
     }
 }
 
 #[tauri::command]
-pub fn host_close_settings_window(window: WebviewWindow) -> Result<(), String> {
+pub fn close_settings_window(window: WebviewWindow) -> Result<(), String> {
     if window.label() != SETTINGS {
-        return Err("This operation requires the Horizon settings window".into());
+        return Err("This operation requires the settings window".into());
     }
     window.close().map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub fn host_settings_window_changed(
+pub fn settings_window_changed(
     window: WebviewWindow,
     update: SettingsChange,
 ) -> Result<(), String> {
     if window.label() != SETTINGS {
-        return Err("This operation requires the Horizon settings window".into());
+        return Err("This operation requires the settings window".into());
     }
     window
         .app_handle()
-        .emit_to("main", SETTINGS, update)
+        .emit_to("main", CHANGED, update)
         .map_err(|error| error.to_string())
 }

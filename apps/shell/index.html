@@ -7,7 +7,17 @@
     <link rel="icon" href="/src-tauri/icons/voyager.png" type="image/png">
   </head>
   <body>
-<!-- horizon:sidebar -->
+    <aside id="workspace-sidebar" hidden aria-label="Workspace sidebar">
+      <div class="window-drag" data-tauri-drag-region>
+        <button id="sidebar-toggle" class="icon-button" data-icon="sidebar" aria-label="Expand sidebar" title="Expand sidebar" aria-expanded="false" aria-controls="group-navigation"></button>
+      </div>
+      <footer class="sidebar-footer">
+        <button id="rail-new-group" class="icon-button" data-icon="plus" aria-label="New group" title="New group"></button>
+        <button id="sidebar-settings" class="icon-button" data-icon="settings" aria-label="Settings" title="Settings"></button>
+        <button id="sidebar-connection" class="icon-button" data-icon="phone" aria-label="Connect mobile device" title="Connect mobile device"></button>
+        <button id="cycle-theme" class="icon-button" data-icon="sun" aria-label="Switch theme" title="Switch theme"></button>
+      </footer>
+    </aside>
     <section class="workspace" aria-label="Terminal workspace">
       <button id="phone-groups-entry" class="icon-button" type="button" data-icon="chevron" aria-label="Open groups and sessions" aria-haspopup="dialog" aria-controls="groups-dialog" hidden></button>
       <span id="phone-session-title" class="visually-hidden" hidden></span>
@@ -23,6 +33,7 @@
         <button id="settings-button" class="icon-button" data-icon="settings" aria-label="Settings" aria-haspopup="dialog" title="Settings"></button>
       </header>
       <div class="terminal-toolbar" data-tauri-drag-region>
+        <button id="focus-session-picker" type="button" aria-haspopup="dialog" aria-controls="groups-dialog"><span id="focus-session-label">Groups and sessions</span><span data-icon="chevron"></span></button>
         <nav id="tabs" aria-label="Terminal sessions" data-tauri-drag-region></nav>
         <button id="new" class="icon-button" data-icon="plus" disabled aria-label="New session" title="New session"><span>New session</span></button>
         <button id="grid" class="icon-button" data-icon="square" aria-label="Grid" title="Switch to multi-window grid" aria-pressed="false"></button>
@@ -60,9 +71,9 @@
 
     <dialog id="groups-dialog" class="drawer left-drawer" aria-labelledby="groups-heading">
       <header class="dialog-heading groups-heading">
-        <h2 id="groups-heading" tabindex="-1">Groups and sessions</h2>
+        <h2 id="groups-heading" tabindex="-1" autofocus>Groups and sessions</h2>
         <button id="phone-connection-action" class="icon-button" type="button" data-icon="wifiOff" aria-label="Connect" title="Connect" hidden></button>
-        <button id="close-groups" type="button" class="icon-button" data-icon="close" data-close aria-label="Close groups" autofocus></button>
+        <button id="close-groups" type="button" class="icon-button" data-icon="close" data-close aria-label="Close groups"></button>
       </header>
     </dialog>
     <dialog id="grid-options" aria-label="Multi-window layout">
@@ -84,7 +95,7 @@
 
     <dialog id="connection-dialog" class="status-dialog" aria-labelledby="connection-heading">
       <header class="dialog-heading">
-        <span data-icon="wifi"></span><h2 id="connection-heading">Connection Status</h2>
+        <span data-icon="wifi"></span><h2 id="connection-heading" tabindex="-1" autofocus>Connection Status</h2>
         <button type="button" class="icon-button" data-icon="close" data-close aria-label="Close"></button>
       </header>
       <div class="connection-card">
@@ -136,7 +147,7 @@
     </dialog>
 
     <dialog id="settings-dialog" class="drawer right-drawer" aria-labelledby="settings-heading">
-<!-- horizon:settings-drag -->
+      <div id="settings-window-drag" data-tauri-drag-region aria-hidden="true"></div>
       <header class="dialog-heading">
         <span data-icon="tune"></span><h2 id="settings-heading">Settings</h2>
         <button type="button" class="icon-button" data-icon="close" data-close aria-label="Close"></button>
@@ -152,7 +163,7 @@
       </nav>
       <div id="settings-content">
       <header id="host-page-heading" hidden>
-        <h2 id="host-page-title">General</h2>
+        <h2 id="host-page-title" tabindex="-1" autofocus>General</h2>
         <button id="host-page-save" type="submit" form="settings-form" class="primary" data-icon="save">Save</button>
         <button id="save-connection" type="submit" form="connect" class="primary" data-icon="bolt" hidden>Connect</button>
       </header>

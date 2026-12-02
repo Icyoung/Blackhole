@@ -1,6 +1,6 @@
 import {setIcon} from '../../../packages/terminal/ui/icons.js';
 
-export function mountVoyagerView({$, root, nativeIOS, nativePhone, nativeIPhone, openPhoneGroups, openRequestedGroups}) {
+export function mountVoyagerView({$, root, nativeIOS, nativePhone, nativeIPhone, desktopWorkspace, openPhoneGroups, openRequestedGroups}) {
   if (nativeIOS) {
     root.setAttribute('data-native-ios', '');
     if (window.visualViewport) {
@@ -21,7 +21,7 @@ export function mountVoyagerView({$, root, nativeIOS, nativePhone, nativeIPhone,
     $('close-groups').setAttribute('aria-label', 'Back to terminals');
     $('groups-dialog').append(document.querySelector('.voyager-header'));
   }
-  $('groups-dialog').append($('group-navigation'));
+  if (!desktopWorkspace) $('groups-dialog').append($('group-navigation'));
   if (nativePhone) {
     root.setAttribute('data-native-phone', '');
     $('phone-session-title').hidden = false;

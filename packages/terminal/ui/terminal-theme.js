@@ -20,64 +20,8 @@ const dark = palette([
 
 export const terminalTheme = mode => mode === 'dark' ? dark : light;
 
-const claudeMascotRow = /▐▛█{3,}▜▌|▜█{3,}▛|▘▘\s+▝▝/;
-const claudeMascotCells = /^[\s█▐▛▜▌▘▝]+$/;
-const claudeMascotColor = '.xterm-fg-174, .xterm-bg-174, [data-claude-mascot]';
-const mascotHead = /^(\s*)(▐▛█{3,}[▜▛▌█]+)/;
-const mascotBody = /^(\s*)(▝?▜█{3,}[▛▀▘]+)/;
-const mascotFeet = /^(\s*)([▘▝]{2}\s+[▘▝]{2})/;
-const claudeBanner = /\bClaude Code\b/;
-const mascotHighlightName = 'voyager-claude-mascot';
-
-function markClaudeMascot(row) {
-  const isMascot = claudeMascotRow.test(row.textContent);
-  for (const span of row.querySelectorAll(claudeMascotColor)) {
-    span.toggleAttribute('data-claude-mascot', isMascot && claudeMascotCells.test(span.textContent));
-  }
-}
-
-function mascotRanges(row, match) {
-  if (!match) return [];
-  const start = match[1].length;
-  const end = start + match[2].length;
-  const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT);
-  const ranges = [];
-  let offset = 0;
-  for (let node = walker.nextNode(); node && offset < end; node = walker.nextNode()) {
-    const next = offset + node.length;
-    const span = node.parentElement.closest('span');
-    const indexed = span?.className.match(/\bxterm-fg-(\d+)\b/);
-    if (next > start && !span?.style.color && (!indexed || indexed[1] === '174')) {
-      const range = row.ownerDocument.createRange();
-      range.setStart(node, Math.max(0, start - offset));
-      range.setEnd(node, Math.min(node.length, end - offset));
-      ranges.push(range);
-    }
-    offset = next;
-  }
-  return ranges;
-}
-
-function findClaudeMascotRanges(rows) {
-  const visible = [...rows.children];
-  const ranges = [];
-  for (let i = 0; i < visible.length; i++) {
-    const head = visible[i].textContent.match(mascotHead);
-    if (!head) continue;
-    const body = visible[i + 1]?.textContent.match(mascotBody);
-    const feet = visible[i + 2]?.textContent.match(mascotFeet);
-    if (!body || !feet) continue;
-    if (!visible.slice(Math.max(0, i - 3), i + 4).some(row => claudeBanner.test(row.textContent))) continue;
-    ranges.push(...mascotRanges(visible[i], head),
-      ...mascotRanges(visible[i + 1], body), ...mascotRanges(visible[i + 2], feet));
-  }
-  return ranges;
-}
-
-export function terminalTextSymbols({fixClaudeMascot = false} = {}) {
+export function terminalTextSymbols() {
   let observer;
-  let highlight;
-  let ranges = [];
   function useTextPresentation(text) {
     // Keep the original codepoints in xterm's buffer for copying and replay.
     if (text.data.includes('\uFE0F')) text.data = text.data.replace(/\uFE0F/g, '');
@@ -86,24 +30,11 @@ export function terminalTextSymbols({fixClaudeMascot = false} = {}) {
     activate(term) {
       const rows = term.element.querySelector('.xterm-rows');
       if (!rows) return;
-      if (fixClaudeMascot && typeof Highlight === 'function' && CSS.highlights) {
-        highlight = CSS.highlights.get(mascotHighlightName) ?? new Highlight();
-        CSS.highlights.set(mascotHighlightName, highlight);
-      }
       // xterm also replaces rendered rows directly when focus or selection changes.
       observer = new MutationObserver(changes => {
-        const changedRows = new Set();
         for (const change of changes) {
           if (change.type === 'characterData') useTextPresentation(change.target);
-          if (fixClaudeMascot) {
-            const target = change.target.nodeType === Node.ELEMENT_NODE ? change.target : change.target.parentElement;
-            const row = target?.closest('.xterm-rows > div');
-            if (row) changedRows.add(row);
-          }
           for (const node of change.addedNodes) {
-            if (fixClaudeMascot && node.nodeType === Node.ELEMENT_NODE && node.parentElement === rows) {
-              changedRows.add(node);
-            }
             if (node.nodeType === Node.TEXT_NODE) {
               useTextPresentation(node);
             } else if (node.textContent?.includes('\uFE0F')) {
@@ -112,20 +43,11 @@ export function terminalTextSymbols({fixClaudeMascot = false} = {}) {
             }
           }
         }
-        for (const row of changedRows) markClaudeMascot(row);
-        if (highlight && (ranges.length || [...changedRows].some(row =>
-          mascotHead.test(row.textContent) || claudeBanner.test(row.textContent)))) {
-          for (const range of ranges) highlight.delete(range);
-          ranges = findClaudeMascotRanges(rows);
-          for (const range of ranges) highlight.add(range);
-        }
       });
       observer.observe(rows, {childList: true, subtree: true, characterData: true});
     },
     dispose() {
       observer?.disconnect();
-      for (const range of ranges) highlight.delete(range);
-      ranges = [];
     },
   };
 }
