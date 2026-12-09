@@ -96,7 +96,13 @@ export class WireGuard {
     const ipv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/;
     const candidates = (Array.isArray(endpoint.horizonCandidates) ? endpoint.horizonCandidates : [])
       .filter(candidate => typeof candidate?.addr === 'string' && Number.isInteger(candidate.port))
-      .map(({addr, port}) => ({addr, port})).slice(0, 32);
+      .slice(0, 32)
+      .map(({addr, port, scope, priority, source}) => ({
+        addr, port,
+        scope: typeof scope === 'string' ? scope : 'legacy',
+        priority: Number.isSafeInteger(priority) ? priority : 0,
+        source: typeof source === 'string' ? source : 'vpn_config',
+      }));
     const serverIp = endpoint.serverIp;
     const clientIp = endpoint.clientIp;
     const lanHost = new URL(this.#profile.address).hostname.replace(/^\[|\]$/g, '');

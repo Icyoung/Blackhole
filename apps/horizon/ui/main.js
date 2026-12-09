@@ -6,38 +6,62 @@ export function mountHorizonControls({
   iconButton, folderName, status, openProfile,
 }) {
   let pairingRequest;
+  let relayStatusRequest;
 
-  function hostSessionId(state) {
-    const {connected, sessionId} = state?.wormhole ?? {};
-    const registered = Boolean(connected && sessionId);
-    return {code: registered ? sessionId : undefined, registered};
+  function renderRelayStatus(state) {
+    const relay = state?.wormhole;
+    const code = relay?.sessionId;
+    const registered = Boolean(relay?.connected && code);
+    const details = registered ? 'Wormhole connected'
+      : !state ? 'Horizon status unavailable'
+      : relay?.lastErrorKind === 'unauthorized' || relay?.lastErrorKind === 'relay_auth' ? 'Wormhole refused the connection'
+      : relay?.lastErrorKind || code ? 'Wormhole offline'
+      : relay?.enabled ? 'Connecting to Wormhole…' : 'Wormhole disabled';
+    const status = $('host-relay-status');
+    if (status.textContent !== details) status.textContent = details;
+    $('host-session-code-row').hidden = !code;
+    $('host-session-code').value = code || '';
+
+    if (!$('host-connection-dialog').open) return;
+    const url = state?.lan?.connectionAddress || profileAddress();
+    const exposed = state?.lan?.bind && state.lan.bind !== '127.0.0.1';
+    $('host-connection-heading').textContent = state?.hostName || 'Horizon Host';
+    $('host-connection-subtitle').textContent = details;
+    $('host-connection-session-row').hidden = !code;
+    if ($('host-connection-session').textContent !== (code || '')) {
+      $('host-connection-session').textContent = code || '';
+    }
+    if ($('host-connection-url').textContent !== (url || '')) {
+      $('host-connection-url').textContent = url || '';
+    }
+    $('host-connection-url-label').textContent = exposed ? 'LAN URL' : 'Loopback URL';
+    $('host-connection-caption').textContent = registered
+      ? 'Enter the Session ID in Voyager, then approve the connection in Horizon.'
+      : exposed ? 'Enter the LAN URL in Voyager to connect.' : 'The loopback URL is available on this computer.';
   }
 
-  $('sidebar-connection').onclick = async () => {
+  function refreshRelayStatus() {
+    if (relayStatusRequest) return relayStatusRequest;
+    relayStatusRequest = invoke('host_status').catch(() => null).then(state => {
+      renderRelayStatus(state);
+      return state;
+    }).finally(() => { relayStatusRequest = undefined; });
+    return relayStatusRequest;
+  }
+
+  function pollRelayStatus() {
+    if ($('host-connection-dialog').open || $('host-relay-status').getClientRects().length) {
+      return refreshRelayStatus();
+    }
+  }
+
+  $('sidebar-connection').onclick = () => {
     if (isClientMode()) {
       $('connection-info').click();
       return;
     }
-    const state = await invoke('host_status').catch(() => null);
-    const {code, registered} = hostSessionId(state);
-    const relay = state?.wormhole;
-    const url = state?.lan?.connectionAddress || profileAddress();
-    const exposed = state?.lan?.bind && state.lan.bind !== '127.0.0.1';
-    $('host-connection-heading').textContent = state?.hostName || 'Horizon Host';
-    $('host-connection-subtitle').textContent = registered ? 'Remote and LAN access' : 'Local network access';
-    $('host-connection-session-row').hidden = !code;
-    $('host-connection-session-label').textContent = 'Session ID';
-    $('host-connection-session').textContent = code || '';
-    $('host-connection-url').textContent = url || '';
-    $('host-connection-url-label').textContent = exposed ? 'LAN URL' : 'Loopback URL';
-    $('host-connection-caption').textContent = registered
-      ? 'Enter the Session ID in Voyager, then approve the connection in Horizon.'
-      : relay?.lastErrorKind === 'unauthorized'
-        ? 'Wormhole refused the connection. Use the LAN URL to connect in the meantime.'
-        : relay?.lastErrorKind || code
-          ? 'Wormhole is offline. Use the LAN URL to connect in the meantime.'
-          : 'Enter the LAN URL in Voyager to connect.';
     openDialog($('host-connection-dialog'));
+    refreshRelayStatus();
   };
   $('host-connection-config').onclick = () => {
     closeDialog($('host-connection-dialog'));
@@ -68,11 +92,7 @@ export function mountHorizonControls({
       $('host-relay-address').value = settings.wormholeBaseUrl;
       $('host-vpn').checked = settings.vpnEnabled;
       $('vpn-approval').hidden = await invoke('host_vpn_helper', {openSettings: false}).catch(() => null) !== 'requiresApproval';
-      const current = await invoke('host_status').catch(() => null);
-      const {code} = hostSessionId(current);
-      $('host-session-code-row').hidden = !code;
-      $('host-session-code-label').textContent = 'Session ID';
-      $('host-session-code').value = code || '';
+      const current = await refreshRelayStatus();
       const canRestart = current?.tauriManaged === true;
       $('host-restart').disabled = !canRestart;
       $('host-restart-description').textContent = canRestart
@@ -251,5 +271,5 @@ export function mountHorizonControls({
   }
 
   $('retry-host').onclick = startHost;
-  return {loadSettings, saveSettings, startHost, restartHost, pollPairing, openFolderSession};
+  return {loadSettings, saveSettings, startHost, restartHost, pollPairing, pollRelayStatus, openFolderSession};
 }

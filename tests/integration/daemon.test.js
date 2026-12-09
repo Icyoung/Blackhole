@@ -53,7 +53,7 @@ function service(t, executable, args, env) {
       await exited;
     }
   });
-  return exited;
+  return {child, exited};
 }
 
 async function sandbox(t) {
@@ -70,10 +70,10 @@ async function sandbox(t) {
 }
 
 async function endpoint(t, env, port) {
-  const process = service(t, binary, ['--bind', '127.0.0.1', '--port', String(port), '--host-name', 'Migration fixture'], env);
+  const {child, exited} = service(t, binary, ['--bind', '127.0.0.1', '--port', String(port), '--host-name', 'Migration fixture'], env);
   const http = 'http://127.0.0.1:' + port;
   await retry(async () => (await fetch(http + '/health')).ok, 'test Horizon daemon');
-  return {http, ws: 'ws://127.0.0.1:' + port + '/ws', process};
+  return {http, ws: 'ws://127.0.0.1:' + port + '/ws', process: exited, child};
 }
 
 function wire(t, url, protocol) {
@@ -259,7 +259,7 @@ test('Voyager browses authorized Horizon folders and starts a group in the selec
   assert.equal((await request('group_create', {name: 'Revoked', folder}, 'group_error')).code, 'invalid_folder');
 });
 
-test('self-hosted Wormhole declines, approves, remembers and forwards a PTY stream', {skip: !binary || !relayBinary}, async t => {
+test('self-hosted Wormhole approves, forwards, and restores the workspace after a lost host connection', {skip: !binary || !relayBinary}, async t => {
   const relayPort = await freePort();
   const relayEnv = await sandbox(t);
   service(t, relayBinary, [], {
@@ -274,7 +274,7 @@ test('self-hosted Wormhole declines, approves, remembers and forwards a PTY stre
   const data = join(env.HOME, '.blackhole', 'horizon');
   await Promise.all([mkdir(folderRoot), mkdir(data, {recursive: true})]);
   await writeFile(join(data, 'folder_bookmarks.json'), JSON.stringify({bookmarks: [{path: folderRoot}]}));
-  const {http} = await endpoint(t, {...env, WORMHOLE_URL: relay, WORMHOLE_NETCHECK_HOST: '127.0.0.1'}, await freePort());
+  const {http, child} = await endpoint(t, {...env, WORMHOLE_URL: relay, WORMHOLE_NETCHECK_HOST: '127.0.0.1'}, await freePort());
   const code = await retry(async () => (await (await fetch(http + '/status')).json()).wormhole?.sessionId, 'Horizon relay registration');
   const profile = {mode: 'relay', address: relay, code, deviceName: 'Migration Voyager', deviceType: 'web'};
   const pending = () => retry(async () => (await (await fetch(http + '/pairing/pending')).json()).pending, 'pairing request');
@@ -288,10 +288,11 @@ test('self-hosted Wormhole declines, approves, remembers and forwards a PTY stre
   reject.socket.close();
 
   const messages = [];
+  const statuses = [];
   let paired;
   const voyager = new TerminalConnection({
     receive: value => messages.push(value),
-    status() {},
+    status: value => statuses.push(value),
     disconnected() {},
     paired: value => { paired = value; },
   });
@@ -308,6 +309,8 @@ test('self-hosted Wormhole declines, approves, remembers and forwards a PTY stre
   })).ok);
   const catalog = await retry(() => messages.find(msg => msg.type === 'session_list'), 'approved Voyager catalog');
   assert.equal(catalog.terminalStream, 2);
+  assert.equal(catalog.hostName, 'Migration fixture');
+  assert(catalog.groups.some(group => group.id === 'default'));
   assert(paired.deviceKey);
   voyager.command('folder_tree', {requestId: 'relay-folders'});
   const folders = await retry(() => messages.find(msg => msg.type === 'folder_tree' &&
@@ -327,6 +330,19 @@ test('self-hosted Wormhole declines, approves, remembers and forwards a PTY stre
   voyager.send(frame(Frame.stdin, id, encoder.encode("printf 'migrated-%s\\n' 'relay'\r")));
   await retry(() => messages.find(msg => msg.type === Frame.offsetStdout && text.decode(msg.bytes).includes('migrated-relay')), 'relayed PTY output');
 
+  // No WireGuard server is running in this fixture. Endpoint discovery must
+  // leave the existing relay connection available for terminal input.
+  voyager.command('endpoint_probe_request', {
+    wgPublicKey: randomBytes(32).toString('base64'),
+    wgUdpPort: 51821,
+    deviceKey: paired.deviceKey,
+  });
+  await retry(() => messages.some(msg => msg.type === 'endpoint_probe_response'), 'WireGuard endpoint probe');
+  voyager.send(frame(Frame.stdin, id, encoder.encode("printf 'typing-%s\\n' 'during-p2p'\r")));
+  await retry(() => messages.find(msg => msg.type === Frame.offsetStdout
+    && text.decode(msg.bytes).includes('typing-during-p2p')), 'relayed PTY output during WireGuard negotiation', 2000);
+  assert.equal(voyager.connected, true);
+
   const {deviceKey, relayCredential} = paired;
   assert(relayCredential);
   voyager.disconnect();
@@ -339,6 +355,55 @@ test('self-hosted Wormhole declines, approves, remembers and forwards a PTY stre
     throw error;
   });
   assert.equal((await (await fetch(http + '/pairing/pending')).json()).pending, null);
+
+  const observer = wire(t, connectionUrl(profile), 'blackhole-relay-v1');
+  await once(observer.socket, 'open');
+  observer.command('relay_auth', {credential: relayCredential});
+  assert.equal((await observer.next(msg => msg.type === 'pairing_result', 'second Voyager approval')).approved, true);
+  messages.length = 0;
+  observer.command('list');
+  const observerCatalog = await observer.next(msg => msg.type === 'session_list', 'second Voyager catalog');
+  assert(observerCatalog.sessions.includes(created.sessionId));
+  assert.equal(observerCatalog.relayReplyTo, undefined);
+
+  const snapshot = await observer.snapshot(id);
+  assert.match(text.decode(snapshot.bytes), /migrated-relay/);
+  observer.command('sync', {sessionId: id});
+  const legacySnapshot = await observer.next(msg => msg.type === 'session_sync', 'legacy relayed terminal history');
+  assert.match(legacySnapshot.content, /migrated-relay/);
+  assert.equal(legacySnapshot.relayReplyTo, undefined);
+
+  observer.command('session_rename', {sessionId: created.sessionId, name: 'Shared title'});
+  await retry(() => messages.find(msg => msg.type === 'group_sync' &&
+    msg.sessionNames[created.sessionId] === 'Shared title'), 'shared title update');
+  assert(!messages.some(msg => msg.type === 'session_list'), 'catalog replies only reach the requesting Voyager');
+  assert(!messages.some(msg => msg.type === Frame.snapshot || msg.type === 'session_sync'),
+    'terminal history only reaches the requesting Voyager');
+  observer.socket.close();
+
+  if (process.platform !== 'win32') {
+    messages.length = 0;
+    statuses.length = 0;
+    // Pause only the fixture daemon. Its TCP connection stays open while
+    // Wormhole waits for heartbeats; PTYs need not restart to recover.
+    assert(child.kill('SIGSTOP'));
+    try {
+      await retry(() => statuses.some(status => status.startsWith('Horizon is offline')),
+        'Wormhole retiring an unresponsive Horizon', 28000);
+      assert.equal(voyager.connected, false);
+    } finally {
+      child.kill('SIGCONT');
+    }
+    const restored = await retry(() => messages.find(msg => msg.type === 'session_list'),
+      'automatic Voyager reconnection and refreshed catalog', 16000);
+    assert.equal(voyager.connected, true);
+    assert(restored.sessions.includes(id));
+    assert.equal(restored.sessionNames[created.sessionId], 'Shared title');
+    const resumedRequest = randomBytes(16).toString('hex');
+    voyager.command('sync', {sessionId: id, streamRequestId: resumedRequest});
+    const resumed = await retry(() => messages.find(msg => msg.requestId === resumedRequest), 'reconnected terminal history');
+    assert.match(text.decode(resumed.bytes), /migrated-relay/);
+  }
 });
 
 test('managed relay registers Horizon, scopes Voyager grants and revokes remembered access', {

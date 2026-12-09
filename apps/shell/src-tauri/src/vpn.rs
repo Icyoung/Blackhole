@@ -179,6 +179,12 @@ pub struct Config {
 struct Candidate {
     addr: std::net::IpAddr,
     port: u16,
+    #[serde(default)]
+    scope: String,
+    #[serde(default)]
+    priority: i64,
+    #[serde(default)]
+    source: String,
 }
 
 impl Config {
@@ -244,9 +250,34 @@ impl Config {
             "keepaliveSecs": 25,
             "subnet": self.subnet.unwrap_or_else(|| "10.13.37.0/24".into()),
             "dns": self.dns,
+            "dnsMatchDomains": [],
             "internalRoutes": self.internal_routes,
             "mtu": self.mtu.unwrap_or(1280),
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_config_includes_required_ios_tunnel_fields() {
+        let lan = json!({
+            "addr": "192.168.1.20", "port": 51820, "scope": "lan", "priority": 250,
+            "source": "local_interface:en0",
+        });
+        let config: Config = serde_json::from_value(json!({
+            "localPort": 25000, "serverPort": 51820, "peerPublicKey": "A".repeat(44),
+            "serverAddr": "192.168.1.20", "serverIp": "10.13.37.1", "clientIp": "10.13.37.2",
+            "lanPort": 9527, "directCandidates": [lan, {"addr": "192.168.1.21", "port": 51820}],
+            "dns": ["10.13.37.1"], "internalRoutes": [],
+        }))
+        .unwrap();
+        let native = config.into_value().unwrap();
+        assert_eq!(native["dnsMatchDomains"], json!([]));
+        assert_eq!(native["directCandidates"][0], lan);
+        assert_eq!(native["directCandidates"][1]["priority"], 0);
     }
 }
 

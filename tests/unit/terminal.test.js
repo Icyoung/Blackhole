@@ -8,9 +8,36 @@ import {shouldPage, terminalCellRange} from '../../packages/terminal/ui/terminal
 import {connectionUrl, DEFAULT_RELAY, TerminalConnection} from '../../packages/terminal/transport/connection.js';
 import {pinyinCandidates} from '../../packages/terminal/ui/pinyin.js';
 import {createTerminalWorkspace} from '../../packages/terminal/workspace/sessions.js';
+import {WireGuard} from '../../apps/voyager/ui/wireguard.js';
 
 const utf8 = new TextEncoder();
 const requestId = '000102030405060708090a0b0c0d0e0f';
+
+test('Voyager keeps Horizon candidate metadata in the native WireGuard request', async () => {
+  const lan = {addr: '192.168.1.20', port: 51820, scope: 'lan', priority: 250, source: 'local_interface:en0'};
+  const compact = {addr: '192.168.1.21', port: 51820};
+  let nativeConfig;
+  const wg = new WireGuard({
+    connection: {connected: true, closeWireGuard() {}, command() {}, useWireGuard: () => true},
+    async invoke(command, args) {
+      if (command === 'voyager_vpn_prepare') return {publicKey: 'client-key', localPort: 25000};
+      if (command === 'voyager_vpn_status') return {directSessionReady: true};
+      if (command === 'voyager_vpn_start') nativeConfig = args.config;
+    },
+  });
+  try {
+    await wg.prepare({mode: 'lan', address: 'ws://192.168.1.20:9527'});
+    await wg.receive({
+      type: 'vpn_config', wgClientPublicKey: 'client-key', wgPublicKey: 'host-key',
+      serverIp: '10.13.37.1', clientIp: '10.13.37.2', horizonCandidates: [lan, compact],
+    });
+    assert.deepEqual(nativeConfig?.directCandidates, [
+      lan, {...compact, scope: 'legacy', priority: 0, source: 'vpn_config'},
+    ]);
+  } finally {
+    wg.stop();
+  }
+});
 
 function rawSnapshot(offset, content, reset = false) {
   const payload = new Uint8Array(25 + content.length);
@@ -245,8 +272,9 @@ test('managed Voyager presents and refreshes its grant inside the WebSocket', t 
   }
   globalThis.WebSocket = FixtureSocket;
   let approved;
+  const received = [];
   const connection = new TerminalConnection({
-    receive() {},
+    receive: message => received.push(message),
     status() {},
     disconnected() {},
     paired: profile => { approved = profile; },
@@ -266,6 +294,21 @@ test('managed Voyager presents and refreshes its grant inside the WebSocket', t 
   })});
   assert.equal(approved.deviceKey, 'device-key');
   assert.equal(approved.relayCredential, 'renewed-grant');
+  assert.equal(connection.connected, false);
+  assert.deepEqual(socket.sent.at(-1), {v: 1, type: 'list'});
+
+  // Older Horizon versions send the sessions and groups separately.
+  socket.onmessage({data: JSON.stringify({type: 'session_list', sessions: ['old'], terminalStream: 2})});
+  assert.deepEqual(socket.sent.at(-1), {v: 1, type: 'group_list'});
+  socket.onmessage({data: JSON.stringify({type: 'session_closed', sessionId: 'old'})});
+  socket.onmessage({data: JSON.stringify({type: 'session_created', sessionId: 'new'})});
+  assert.equal(connection.connected, false);
+  assert.deepEqual(received, []);
+
+  const groups = [{id: 'default', name: 'Default', sessionIds: ['new']}];
+  socket.onmessage({data: JSON.stringify({type: 'group_sync', groups})});
+  assert.equal(connection.connected, true);
+  assert.deepEqual(received, [{type: 'session_list', sessions: ['new'], terminalStream: 2, groups}]);
 });
 
 test('WireGuard promotion requires a verified tunnel peer and falls back to the live relay', async t => {
@@ -304,6 +347,7 @@ test('WireGuard promotion requires a verified tunnel peer and falls back to the 
   const [relay] = sockets;
   relay.open();
   relay.message(JSON.stringify({type: 'pairing_result', approved: true}));
+  relay.message(JSON.stringify({type: 'session_list', sessions: [], groups: []}));
   const promotion = connected.useWireGuard({serverIp: '10.13.37.1', lanPort: 9527});
   const direct = sockets[1];
   direct.open();

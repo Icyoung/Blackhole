@@ -16,7 +16,11 @@ use serde::Serialize;
 use serde_json::Value;
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use tokio::net::UdpSocket;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::Mutex;
+
+mod delivery;
+use delivery::{decode_routed_snapshot, is_routed_snapshot, QueuedMessage, RelayPeer};
+use tokio::time::{self, Instant};
 use tracing::{info, warn};
 
 mod relay_auth;
@@ -28,9 +32,13 @@ enum Role {
     Voyager,
 }
 
+const SOCKET_HEARTBEAT: Duration = Duration::from_secs(5);
+const SOCKET_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
+const SOCKET_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
 #[derive(Debug)]
 struct Session {
-    horizon: Option<mpsc::UnboundedSender<Message>>,
+    horizon: Option<RelayPeer>,
     voyagers: Vec<VoyagerInfo>,
     /// Horizon's WireGuard public key (base64).
     wg_public_key: Option<String>,
@@ -64,6 +72,13 @@ impl Session {
             horizon_port_delta: None,
             punch_epoch: 0,
         }
+    }
+
+    fn approved_recipient(&self, pairing_id: &str) -> Option<&RelayPeer> {
+        self.voyagers.iter().find(|voyager| {
+            voyager.pairing_state == PairingState::Approved
+                && voyager.pairing_id.as_deref() == Some(pairing_id)
+        }).map(|voyager| &voyager.tx)
     }
 
     fn has_live_connections(&self) -> bool {
@@ -238,7 +253,7 @@ enum PairingState {
 
 #[derive(Debug)]
 struct VoyagerInfo {
-    tx: mpsc::UnboundedSender<Message>,
+    tx: RelayPeer,
     pairing_id: Option<String>,
     device_key: Option<String>,
     device_name: Option<String>,
@@ -755,7 +770,7 @@ async fn handle_socket(
     socket: WebSocket,
 ) {
     let (mut sender, mut receiver) = socket.split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+    let (tx, mut rx, mut overload) = RelayPeer::channel();
     let pairing_id = (role == Role::Voyager).then(|| format!("{:032x}", rand::random::<u128>()));
     let Ok(Some(Ok(Message::Text(text)))) = tokio::time::timeout(Duration::from_secs(5), receiver.next()).await else {
         return;
@@ -790,159 +805,113 @@ async fn handle_socket(
         }
     }
 
-    // Determine session ID: use provided one or generate for Horizon
-    let (session_id, session_in_use) = {
+    let session_id = {
         let mut sessions = state.sessions.lock().await;
         let id = session_param.clone().unwrap_or_else(|| generate_session_id(&sessions));
-        let in_use = role == Role::Horizon && sessions.get(&id).is_some_and(|existing| existing.horizon.is_some());
-
-        if !in_use {
-            let session = sessions.entry(id.clone()).or_insert_with(Session::new);
-            match role {
-                Role::Horizon => {
-                    session.horizon = Some(tx.clone());
+        match role {
+            Role::Horizon => {
+                let session = sessions.entry(id.clone()).or_insert_with(Session::new);
+                if session.horizon.is_some() {
+                    let error = serde_json::json!({
+                        "v": 1, "type": "error", "code": "session_in_use",
+                        "message": "Session ID is already in use",
+                    });
+                    drop(sessions);
+                    let _ = time::timeout(SOCKET_WRITE_TIMEOUT, sender.send(Message::Text(error.to_string()))).await;
+                    return;
                 }
-                Role::Voyager => {
-                    let voyager_info = VoyagerInfo {
-                        tx: tx.clone(),
-                        pairing_id: pairing_id.clone(),
-                        device_key: device_key.clone(),
-                        device_name: device_name.clone(),
-                        device_type: device_type.clone(),
-                        public_key: public_key.clone(),
-                        transport_id: transport_id.clone(),
-                        path_id: path_id.clone(),
+                let mut assigned = serde_json::json!({
+                    "v": 1, "type": "session_assigned", "sessionId": id,
+                    "voyagerCount": session.voyagers.len(),
+                });
+                if session_param.is_none() {
+                    assigned["relayCredential"] = state.grants.issue_host(&id).into();
+                }
+                // Queue assignment before publishing the host channel so it always arrives first.
+                let _ = tx.send(Message::Text(assigned.to_string()));
+                session.horizon = Some(tx.clone());
+                session.horizon_observed_addr = Some(remote_addr);
+            }
+            Role::Voyager => {
+                let connect = serde_json::json!({
+                    "v": 1,
+                    "type": "voyager_connect",
+                    "pairingId": pairing_id,
+                    "deviceKey": device_key,
+                    "deviceName": device_name.as_deref().unwrap_or("Unknown Device"),
+                    "deviceType": device_type,
+                    "publicKey": public_key,
+                    "transportId": transport_id,
+                    "pathId": path_id,
+                });
+                let session = sessions.get_mut(&id);
+                if let Some(session) = session.filter(|session| {
+                    session.horizon.as_ref().is_some_and(|host| {
+                        host.send(Message::Text(connect.to_string())).is_ok()
+                    })
+                }) {
+                    let pending = serde_json::json!({"v": 1, "type": "pairing_pending"});
+                    let _ = tx.send(Message::Text(pending.to_string()));
+                    session.voyagers.push(VoyagerInfo {
+                        tx: tx.clone(), pairing_id, device_key, device_name: device_name.clone(),
+                        device_type, public_key: public_key.clone(), transport_id, path_id,
                         pairing_state: PairingState::Pending,
-                    };
-                    session.voyagers.push(voyager_info);
+                    });
+                } else {
+                    drop(sessions);
+                    let _ = time::timeout(SOCKET_WRITE_TIMEOUT, sender.send(horizon_offline())).await;
+                    return;
                 }
             }
         }
-        (id, in_use)
+        id
     };
 
-    // A second connection cannot replace the active Horizon.
-    if session_in_use {
-        let error_msg = serde_json::json!({
-            "v": 1,
-            "type": "error",
-            "code": "session_in_use",
-            "message": "Session ID is already in use"
-        });
-        let _ = sender.send(Message::Text(error_msg.to_string())).await;
-        return;
-    }
+    info!(%session_id, ?role, ?device_name, remote_addr = %remote_addr, "client connected");
 
-    // Store the observed remote address for Horizon
-    if role == Role::Horizon {
-        let mut sessions = state.sessions.lock().await;
-        if let Some(session) = sessions.get_mut(&session_id) {
-            session.horizon_observed_addr = Some(remote_addr);
-        }
-    }
-
-    info!(
-        session_id = %session_id,
-        ?role,
-        has_device_key = device_key.is_some(),
-        device_name = ?device_name,
-        device_type = ?device_type,
-        has_public_key = public_key.is_some(),
-        remote_addr = %remote_addr,
-        "client connected"
-    );
-
-    // Send session_assigned message to Horizon
-    if role == Role::Horizon {
-        // Include the current Voyager count so a reconnecting Horizon can
-        // correctly decide whether to stream PTY output to the relay.
-        let voyager_count = {
-            let sessions = state.sessions.lock().await;
-            sessions
-                .get(&session_id)
-                .map(|s| s.voyagers.len())
-                .unwrap_or(0)
-        };
-        let mut assign_msg = serde_json::json!({
-            "v": 1,
-            "type": "session_assigned",
-            "sessionId": session_id,
-            "voyagerCount": voyager_count
-        });
-        if session_param.is_none() {
-            assign_msg["relayCredential"] = state.grants.issue_host(&session_id).into();
-        }
-        if sender
-            .send(Message::Text(assign_msg.to_string()))
-            .await
-            .is_err()
-        {
-            warn!(session_id = %session_id, "failed to send session_assigned");
-            cleanup_connection(state, role, &session_id, &tx).await;
-            return;
-        }
-    }
-
-    // For Voyager, send voyager_connect notification to Horizon
-    if role == Role::Voyager {
-        let connect_msg = serde_json::json!({
-            "v": 1,
-            "type": "voyager_connect",
-            "pairingId": pairing_id,
-            "deviceKey": device_key,
-            "deviceName": device_name.clone().unwrap_or_else(|| "Unknown Device".to_string()),
-            "deviceType": device_type,
-            "publicKey": public_key,
-            "transportId": transport_id,
-            "pathId": path_id,
-        });
-        let mut sessions = state.sessions.lock().await;
-        if let Some(session) = sessions.get_mut(&session_id) {
-            if let Some(horizon) = session.horizon.as_ref() {
-                let _ = horizon.send(Message::Text(connect_msg.to_string()));
-            } else {
-                // No Horizon connected, auto-reject the pairing
-                drop(sessions);
-                let reject_msg = serde_json::json!({
-                    "v": 1,
-                    "type": "pairing_result",
-                    "approved": false,
-                    "reason": "horizon_offline"
-                });
-                let _ = sender.send(Message::Text(reject_msg.to_string())).await;
-                cleanup_connection(state, role, &session_id, &tx).await;
-                return;
-            }
-        }
-    }
-
-    let session_id_for_send = session_id.clone();
-    let state_for_send = state.clone();
-    let tx_for_send = tx.clone();
-    let send_task = tokio::spawn(async move {
-        while let Some(msg) = rx.recv().await {
-            if sender.send(msg).await.is_err() {
+    let forward = async {
+        let mut heartbeat = time::interval_at(Instant::now() + SOCKET_HEARTBEAT, SOCKET_HEARTBEAT);
+        heartbeat.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        let mut last_incoming = Instant::now();
+        loop {
+            let (outgoing, _budget) = tokio::select! {
+                incoming = receiver.next() => {
+                    let Some(Ok(msg)) = incoming else { break };
+                    if matches!(msg, Message::Close(_)) { break; }
+                    last_incoming = Instant::now();
+                    route_message(state.clone(), role, &session_id, msg, Some(tx.clone()), remote_addr).await;
+                    continue;
+                }
+                Some(QueuedMessage {message, budget}) = rx.recv() => (message, Some(budget)),
+                _ = heartbeat.tick() => {
+                    if last_incoming.elapsed() >= SOCKET_IDLE_TIMEOUT {
+                        info!(%session_id, ?role, "client heartbeat timed out");
+                        break;
+                    }
+                    (Message::Ping(Vec::new()), None)
+                }
+            };
+            let closing = matches!(outgoing, Message::Close(_));
+            if !matches!(time::timeout(SOCKET_WRITE_TIMEOUT, sender.send(outgoing)).await, Ok(Ok(()))) || closing {
                 break;
             }
         }
-        cleanup_connection(state_for_send, role, &session_id_for_send, &tx_for_send).await;
-    });
-
-    while let Some(Ok(msg)) = receiver.next().await {
-        route_message(
-            state.clone(),
-            role,
-            &session_id,
-            msg,
-            Some(tx.clone()),
-            remote_addr,
-        )
-        .await;
+    };
+    tokio::select! {
+        _ = forward => {}
+        _ = overload.wait_for(|&overloaded| overloaded) => {
+            warn!(%session_id, ?role, "closing connection whose relay queue exceeded its budget");
+        }
     }
 
-    cleanup_connection(state.clone(), role, &session_id, &tx).await;
-    send_task.abort();
-    info!(session_id = %session_id, ?role, "client disconnected");
+    cleanup_connection(state, role, &session_id, &tx).await;
+    info!(%session_id, ?role, "client disconnected");
+}
+
+fn horizon_offline() -> Message {
+    Message::Text(serde_json::json!({
+        "v": 1, "type": "pairing_result", "approved": false, "reason": "horizon_offline",
+    }).to_string())
 }
 
 async fn route_message(
@@ -950,7 +919,7 @@ async fn route_message(
     role: Role,
     session_id: &str,
     mut msg: Message,
-    origin: Option<mpsc::UnboundedSender<Message>>,
+    origin: Option<RelayPeer>,
     remote_addr: SocketAddr,
 ) {
     if let Message::Text(text) = &msg {
@@ -1106,53 +1075,54 @@ async fn route_message(
 
     match role {
         Role::Horizon => {
-            // Only send to approved voyagers
-            session.voyagers.retain(|v| {
-                if v.pairing_state == PairingState::Approved {
-                    v.tx.send(msg.clone()).is_ok()
-                } else {
-                    true // Keep pending/rejected voyagers in list for now
-                }
-            });
-        }
-        Role::Voyager => {
-            // Check if this voyager is approved and capture transport metadata.
-            let mut approved_transport_id: Option<String> = None;
-            let mut approved_path_id: Option<String> = None;
-            let is_approved = session.voyagers.iter().any(|v| {
-                if let Some(origin_tx) = origin.as_ref() {
-                    let same = v.tx.same_channel(origin_tx);
-                    let approved = v.pairing_state == PairingState::Approved;
-                    if same && approved {
-                        approved_transport_id = v.transport_id.clone();
-                        approved_path_id = v.path_id.clone();
-                    }
-                    same && approved
-                } else {
-                    false
-                }
-            });
-
-            if !is_approved {
-                // Voyager not yet approved, drop the message
+            if !session.horizon.as_ref().zip(origin.as_ref()).is_some_and(|(host, source)| host.same_channel(source)) {
                 return;
             }
-
-            if let Some(horizon) = session.horizon.as_ref() {
-                let outbound = inject_transport_metadata(
-                    msg,
-                    approved_transport_id.as_deref(),
-                    approved_path_id.as_deref(),
-                );
-                if horizon.send(outbound).is_err() {
-                    session.horizon = None;
+            match &msg {
+                Message::Binary(data) if is_routed_snapshot(data) => {
+                    if let Some((reply_to, snapshot)) = decode_routed_snapshot(data) {
+                        if let Some(recipient) = session.approved_recipient(reply_to) {
+                            let _ = recipient.send(Message::Binary(snapshot.to_vec()));
+                        }
+                    }
+                    return;
                 }
-            } else {
-                if let Some(origin) = origin.as_ref() {
-                    if let Some(reply) = build_no_horizon_reply(&msg) {
-                        let _ = origin.send(reply);
+                Message::Text(text) => {
+                    if let Ok(mut value) = serde_json::from_str::<Value>(text) {
+                        let routed_reply = matches!(value["type"].as_str(), Some("session_list" | "session_sync"));
+                        if routed_reply {
+                            if let Some(reply_to) = value.as_object_mut().and_then(|fields| fields.remove("relayReplyTo")) {
+                                if let Some(recipient) = reply_to.as_str().and_then(|reply_to| session.approved_recipient(reply_to)) {
+                                    let _ = recipient.send(Message::Text(value.to_string()));
+                                }
+                                return;
+                            }
+                        }
                     }
                 }
+                _ => {}
+            }
+            for voyager in &session.voyagers {
+                if voyager.pairing_state == PairingState::Approved {
+                    let _ = voyager.tx.send(msg.clone());
+                }
+            }
+        }
+        Role::Voyager => {
+            let Some(voyager) = origin.as_ref().and_then(|origin| {
+                session.voyagers.iter().find(|voyager| {
+                    voyager.tx.same_channel(origin) && voyager.pairing_state == PairingState::Approved
+                })
+            }) else { return };
+            let outbound = inject_transport_metadata(
+                msg,
+                voyager.transport_id.as_deref(),
+                voyager.path_id.as_deref(),
+                voyager.pairing_id.as_deref(),
+            );
+            if !session.horizon.as_ref().is_some_and(|host| host.send(outbound).is_ok()) {
+                let _ = voyager.tx.send(horizon_offline());
+                let _ = voyager.tx.send(Message::Close(None));
             }
         }
     }
@@ -1161,7 +1131,7 @@ async fn route_message(
 async fn handle_pairing_response(
     state: &AppState,
     session_id: &str,
-    origin: Option<&mpsc::UnboundedSender<Message>>,
+    origin: Option<&RelayPeer>,
     value: &Value,
 ) {
     let device_key = value.get("deviceKey").and_then(|v| v.as_str());
@@ -1222,7 +1192,7 @@ async fn handle_endpoint_register(
     session_id: &str,
     value: &Value,
     remote_addr: SocketAddr,
-    origin: Option<&mpsc::UnboundedSender<Message>>,
+    origin: Option<&RelayPeer>,
 ) {
     let wg_public_key = value.get("wgPublicKey").and_then(|v| v.as_str());
     let wg_udp_port = value
@@ -1313,7 +1283,7 @@ async fn handle_endpoint_request(
     session_id: &str,
     value: &Value,
     remote_addr: SocketAddr,
-    origin: Option<&mpsc::UnboundedSender<Message>>,
+    origin: Option<&RelayPeer>,
 ) {
     let request_type = value
         .get("type")
@@ -1563,7 +1533,7 @@ async fn cleanup_connection(
     state: AppState,
     role: Role,
     session_id: &str,
-    tx: &mpsc::UnboundedSender<Message>,
+    tx: &RelayPeer,
 ) {
     let mut sessions = state.sessions.lock().await;
     let Some(session) = sessions.get_mut(session_id) else {
@@ -1574,9 +1544,11 @@ async fn cleanup_connection(
         Role::Horizon => {
             if let Some(horizon) = session.horizon.as_ref() {
                 if horizon.same_channel(tx) {
-                    session.horizon = None;
-                    for voyager in &mut session.voyagers {
-                        voyager.pairing_state = PairingState::Rejected;
+                    // A new Horizon must start with fresh signaling and Voyager approvals.
+                    let offline = horizon_offline();
+                    let previous = std::mem::replace(session, Session::new());
+                    for voyager in previous.voyagers {
+                        let _ = voyager.tx.send(offline.clone());
                         let _ = voyager.tx.send(Message::Close(None));
                     }
                 }
@@ -1614,53 +1586,11 @@ async fn cleanup_connection(
     }
 }
 
-fn build_no_horizon_reply(msg: &Message) -> Option<Message> {
-    let Message::Text(text) = msg else {
-        return None;
-    };
-    let Ok(value) = serde_json::from_str::<Value>(text) else {
-        return None;
-    };
-    let Value::Object(map) = value else {
-        return None;
-    };
-    let Some(Value::String(typ)) = map.get("type") else {
-        return None;
-    };
-    let is_control = matches!(
-        typ.as_str(),
-        "list"
-            | "create"
-            | "close"
-            | "stdin"
-            | "resize"
-            | "group_list"
-            | "group_create"
-            | "group_rename"
-            | "group_delete"
-            | "group_reorder"
-            | "group_delete_with_sessions"
-            | "group_move_session"
-            | "session_rename"
-    );
-    if !is_control {
-        return None;
-    }
-    Some(Message::Text(
-        serde_json::json!({
-            "v": 1,
-            "type": "error",
-            "code": "horizon_offline",
-            "message": "Horizon is not connected for this session"
-        })
-        .to_string(),
-    ))
-}
-
 fn inject_transport_metadata(
     msg: Message,
     transport_id: Option<&str>,
     path_id: Option<&str>,
+    pairing_id: Option<&str>,
 ) -> Message {
     let Message::Text(text) = msg else {
         return msg;
@@ -1672,6 +1602,12 @@ fn inject_transport_metadata(
         return Message::Text(text);
     };
 
+    map.remove("relayReplyTo");
+    if matches!(map.get("type").and_then(Value::as_str), Some("list" | "sync")) {
+        if let Some(pairing_id) = pairing_id {
+            map.insert("relayReplyTo".into(), pairing_id.into());
+        }
+    }
     if let Some(transport_id) = transport_id {
         map.entry("transportId".to_string())
             .or_insert_with(|| Value::String(transport_id.to_string()));

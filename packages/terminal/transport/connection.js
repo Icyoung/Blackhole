@@ -2,6 +2,10 @@ import {Frame, frame, readFrame} from './protocol.js';
 
 export const DEFAULT_RELAY = 'wss://wormhole.blackhole-ai.com/ws';
 const MANAGED_RELAY_PROTOCOL = 'blackhole-relay-v1';
+const HEARTBEAT_INTERVAL = 5000;
+const HEARTBEAT_TIMEOUT = 20000;
+const HANDSHAKE_TIMEOUT = 12000;
+const PAIRING_TIMEOUT = 45000;
 
 export function connectionUrl(profile) {
   const url = new URL(profile.address);
@@ -33,15 +37,20 @@ export class TerminalConnection {
   #profile;
   #retry;
   #heartbeat;
+  #deadline;
   #delay = 500;
   #authorized = false;
 
-  constructor({receive, status, disconnected, paired, autoReconnect = false, authorized = () => {}, transportChanged = () => {}}) {
-    Object.assign(this, {receive, status, disconnected, paired, autoReconnect, authorized, transportChanged});
+  constructor({receive, status, disconnected, paired, authorized = () => {}, transportChanged = () => {}}) {
+    Object.assign(this, {receive, status, disconnected, paired, authorized, transportChanged});
   }
 
   get connected() {
     return this.#authorized && this.#socket?.readyState === WebSocket.OPEN;
+  }
+
+  get throughWireGuard() {
+    return this.#dataSocket?.readyState === WebSocket.OPEN;
   }
 
   connect(profile) {
@@ -54,6 +63,7 @@ export class TerminalConnection {
 
   disconnect() {
     clearTimeout(this.#retry);
+    clearTimeout(this.#deadline);
     clearInterval(this.#heartbeat);
     const socket = this.#socket;
     this.#socket = undefined;
@@ -68,9 +78,9 @@ export class TerminalConnection {
     if (!this.#profile) return;
     if (!this.#socket) {
       clearTimeout(this.#retry);
-      this.#open();
-    } else if (this.connected && Date.now() - this.#lastMessage >= 20000) {
-      this.#socket.close();
+      this.#open(true);
+    } else if (this.connected && Date.now() - this.#lastMessage >= HEARTBEAT_TIMEOUT) {
+      this.#retryConnection(this.#socket);
     }
   }
 
@@ -145,10 +155,10 @@ export class TerminalConnection {
     });
   }
 
-  #open() {
+  #open(retrying = false) {
     const profile = this.#profile;
     if (!profile) return;
-    this.status('Connecting…');
+    if (!retrying) this.status('Connecting…');
     const relay = profile.mode === 'relay';
     let socket;
     try {
@@ -162,10 +172,13 @@ export class TerminalConnection {
     this.#socket = socket;
     socket.binaryType = 'arraybuffer';
     this.#lastMessage = Date.now();
-    let pairingStarted = this.#lastMessage;
+    let approved = false;
+    let waitingForApproval = false;
+    let catalog;
+    let waitingForGroups = false;
+    this.#setDeadline(socket, HANDSHAKE_TIMEOUT, 'Connection timed out');
     socket.onopen = () => {
       if (this.#socket !== socket) return;
-      pairingStarted = Date.now();
       if (relay) {
         if (socket.protocol !== MANAGED_RELAY_PROTOCOL) {
           this.disconnect();
@@ -173,9 +186,15 @@ export class TerminalConnection {
           return;
         }
         socket.send(JSON.stringify({v: 1, type: 'relay_auth', credential: profile.relayCredential}));
-      }
-      if (profile.mode === 'relay') this.status('Waiting for Horizon approval…');
-      else this.#ready();
+        // Older relays only send the final result. Allow them time to report
+        // an offline Horizon before prompting the user to wait for approval.
+        setTimeout(() => {
+          if (this.#socket === socket && !approved && !waitingForApproval) {
+            this.status('Waiting for Horizon approval…');
+          }
+        }, 1500);
+        this.#setDeadline(socket, PAIRING_TIMEOUT, 'Horizon approval timed out');
+      } else this.#ready();
     };
     socket.onmessage = ({data}) => {
       if (this.#socket !== socket) return;
@@ -192,10 +211,13 @@ export class TerminalConnection {
         return;
       }
       if (!message || (message.v !== undefined && message.v !== 1)) return;
-      if (message.type === 'pairing_result' && profile.mode === 'relay') {
+      if (message.type === 'pairing_pending' && relay && !approved) {
+        waitingForApproval = true;
+        this.status('Waiting for Horizon approval…');
+      } else if (message.type === 'pairing_result' && relay) {
         if (message.approved !== true) {
-          if (message.reason === 'horizon_offline' && (this.autoReconnect || profile.relayCredential)) {
-            socket.close();
+          if (message.reason === 'horizon_offline') {
+            this.#retryConnection(socket, 'Horizon is offline');
             return;
           }
           this.disconnect();
@@ -203,49 +225,84 @@ export class TerminalConnection {
             : message.reason === 'revoked' ? 'Pairing revoked' : 'Pairing declined');
           return;
         }
+        if (approved) return;
+        approved = true;
         if (typeof message.assignedKey === 'string') profile.deviceKey = message.assignedKey;
         if (typeof message.relayCredential === 'string') profile.relayCredential = message.relayCredential;
         this.paired(profile);
-        this.#ready();
-        this.command('list');
-        this.command('group_list');
+        this.status('Connecting · loading Horizon sessions…');
+        this.#setDeadline(socket, HANDSHAKE_TIMEOUT, 'Horizon session list timed out');
+        socket.send(JSON.stringify({v: 1, type: 'list'}));
+      } else if (relay && message.type === 'error' && message.code === 'horizon_offline') {
+        this.#retryConnection(socket, 'Horizon is offline');
       } else if (this.connected) {
         if (!this.#dataSocket || message.type !== 'session_sync') this.receive(message);
+      } else if (approved && message.type === 'session_list' && Array.isArray(message.sessions)) {
+        if (Array.isArray(message.groups)) {
+          this.#ready(message);
+        } else {
+          catalog = message;
+          if (!waitingForGroups) {
+            waitingForGroups = true;
+            socket.send(JSON.stringify({v: 1, type: 'group_list'}));
+          }
+        }
+      } else if (catalog && message.type === 'group_sync' && Array.isArray(message.groups)) {
+        this.#ready({...message, ...catalog});
+      } else if (catalog && typeof message.sessionId === 'string') {
+        if (message.type === 'session_created' && !catalog.sessions.includes(message.sessionId)) {
+          catalog.sessions.push(message.sessionId);
+        } else if (message.type === 'session_closed') {
+          catalog.sessions = catalog.sessions.filter(id => id !== message.sessionId);
+        }
       } else if (message.type === 'error') {
         this.disconnect();
         this.status('Wormhole refused the connection');
       }
     };
-    socket.onclose = () => {
-      if (this.#socket !== socket) return;
-      this.#socket = undefined;
-      clearInterval(this.#heartbeat);
-      this.#authorized = false;
-      this.closeWireGuard(false);
-      this.disconnected({temporary: true});
-      this.status('Disconnected · retrying…');
-      this.#retry = setTimeout(() => this.#open(), this.#delay);
-      this.#delay = Math.min(this.#delay * 2, 8000);
-    };
+    socket.onclose = () => this.#retryConnection(socket);
     this.#heartbeat = setInterval(() => {
       const now = Date.now();
       if (this.#socket !== socket) return;
-      if (this.connected && now - this.#lastMessage < 20000) {
+      if (this.connected && now - this.#lastMessage < HEARTBEAT_TIMEOUT) {
         socket.send(frame(Frame.ping, ''));
         if (this.#dataSocket) {
           if (now - this.#lastDataMessage >= 15000) this.closeWireGuard();
           else if (this.#dataSocket.readyState === WebSocket.OPEN) this.#dataSocket.send(frame(Frame.ping, ''));
         }
-      } else if ((!this.connected && now - pairingStarted > 45000) || this.connected) {
-        socket.close();
+      } else if (this.connected) {
+        this.#retryConnection(socket, 'Horizon stopped responding');
       }
-    }, 5000);
+    }, HEARTBEAT_INTERVAL);
   }
 
-  #ready() {
+  #setDeadline(socket, timeout, reason) {
+    clearTimeout(this.#deadline);
+    this.#deadline = setTimeout(() => this.#retryConnection(socket, reason), timeout);
+  }
+
+  #retryConnection(socket, reason = 'Disconnected') {
+    if (this.#socket !== socket) return;
+    this.#socket = undefined;
+    clearTimeout(this.#deadline);
+    clearInterval(this.#heartbeat);
+    this.#authorized = false;
+    this.closeWireGuard(false);
+    socket.close();
+    this.disconnected({temporary: true});
+    this.status(reason + ' · retrying…');
+    // Spread relay retries across clients when the same host comes back online.
+    const delay = this.#profile?.mode === 'relay' ? this.#delay * (0.75 + Math.random() * 0.25) : this.#delay;
+    this.#retry = setTimeout(() => this.#open(true), delay);
+    this.#delay = Math.min(this.#delay * 2, 8000);
+  }
+
+  #ready(catalog) {
+    clearTimeout(this.#deadline);
     this.#authorized = true;
     this.#delay = 500;
     this.#reportConnected();
+    if (catalog) this.receive(catalog);
     this.authorized(this.#profile);
   }
 

@@ -91,6 +91,8 @@ pub fn run() {
             }
             #[cfg(desktop)]
             if host::is_horizon(_app.handle()) {
+                #[cfg(target_os = "macos")]
+                host::prevent_idle_sleep();
                 host::restore_bookmarks();
                 let show = MenuItem::with_id(_app, "show", "Show Horizon", true, None::<&str>)?;
                 let settings = MenuItem::with_id(_app, "settings", "Settings", true, None::<&str>)?;
@@ -170,6 +172,8 @@ pub fn run() {
             host::host_forget_folder,
             host::host_open_folder_session,
             voyager::voyager_load_relay_credentials,
+            voyager::voyager_load_phone_connection,
+            voyager::voyager_save_phone_connection,
             voyager::voyager_save_relay_credentials,
             vpn::voyager_vpn_supported,
             vpn::voyager_vpn_prepare,

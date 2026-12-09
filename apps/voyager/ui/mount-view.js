@@ -7,9 +7,11 @@ export function mountVoyagerView({$, root, nativeIOS, nativePhone, nativeIPhone,
       const viewport = window.visualViewport;
       const updateViewport = () => {
         root.style.setProperty('--ios-viewport-height', viewport.height + 'px');
+        root.style.setProperty('--ios-viewport-top', Math.max(0, viewport.offsetTop) + 'px');
         root.toggleAttribute('data-ios-keyboard', window.innerHeight - viewport.height > 100);
       };
       viewport.addEventListener('resize', updateViewport);
+      viewport.addEventListener('scroll', updateViewport, {passive: true});
       window.addEventListener('resize', updateViewport);
       updateViewport();
     }

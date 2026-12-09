@@ -201,6 +201,7 @@ button.icon-button:not(:disabled):active { background: var(--pressed); }
   background: transparent;
 }
 .session-title { display: block; min-width: 0; overflow: hidden; white-space: nowrap; }
+:is(.tab-label, .group-session-label) .session-title { pointer-events: none; }
 .icon.session-star { width: .9em; height: .9em; margin-inline-end: .32em; vertical-align: -.08em; fill: none; }
 .session-title[data-overflow] {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent);
@@ -1149,6 +1150,12 @@ body > #group-navigation { display: none; }
   touch-action: manipulation;
 }
 [data-native-ios] body { height: var(--ios-viewport-height, 100dvh); }
+[data-native-ios] .workspace {
+  /* WebKit can pan the visible viewport independently of its layout viewport. */
+  position: fixed;
+  inset: var(--ios-viewport-top, 0px) 0 auto;
+  height: var(--ios-viewport-height, 100vh);
+}
 [data-native-ios][data-ios-keyboard] .workspace { padding-bottom: 0; }
 [data-native-phone] #quick-actions {
   flex: none;
@@ -1193,10 +1200,9 @@ body > #group-navigation { display: none; }
     flex-grow: 1.25;
   }
 }
-[data-native-ios] #terminal .xterm-helpers { top: auto; bottom: 0; }
 [data-native-ios] #terminal .xterm-helper-textarea.ios-terminal-input {
-  top: auto !important;
-  bottom: 0;
+  /* A focus target at the bottom makes iOS pan the viewport to reveal it. */
+  top: 0 !important;
   left: 0 !important;
   width: 1px !important;
   height: 16px !important;

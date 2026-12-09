@@ -1,9 +1,61 @@
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 use tauri::{AppHandle, Manager, Url};
 
 #[derive(Default)]
 pub struct Voyager(std::sync::Mutex<()>);
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneConnection {
+    mode: String,
+    lan_address: String,
+    relay_address: String,
+    code: String,
+    device_name: String,
+    paused: bool,
+}
+
+fn phone_settings_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    guard(app)?;
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("phone-connection.json"))
+}
+
+#[tauri::command]
+pub fn voyager_load_phone_connection(app: AppHandle) -> Result<Option<PhoneConnection>, String> {
+    match fs::read(phone_settings_path(&app)?) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+pub fn voyager_save_phone_connection(
+    app: AppHandle,
+    settings: PhoneConnection,
+) -> Result<(), String> {
+    let path = phone_settings_path(&app)?;
+    if !matches!(settings.mode.as_str(), "relay" | "lan") {
+        return Err("Invalid connection mode".into());
+    }
+    relay_origin(&settings.relay_address)?;
+    relay_origin(&settings.lan_address)?;
+    let dir = path.parent().ok_or("Missing Voyager settings directory")?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    serde_json::to_writer(file.as_file(), &settings).map_err(|e| e.to_string())?;
+    file.as_file().sync_all().map_err(|e| e.to_string())?;
+    file.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
 
 pub fn is_voyager(app: &AppHandle) -> bool {
     app.config().identifier == "dev.icyou.blackhole.voyager"

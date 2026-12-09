@@ -61,7 +61,11 @@ export function mountTerminalPane({
     if (input !== data) pane.resetInput?.();
   });
   term.onBinary(data => onInput(Uint8Array.from(data, char => char.charCodeAt(0))));
-  term.onTitleChange(title => { pane.title = title; onTitleChange(); });
+  term.onTitleChange(title => {
+    if (pane.title === title) return;
+    pane.title = title;
+    onTitleChange(id);
+  });
   term.attachCustomWheelEventHandler(() => passWheelThrough(term));
   term.attachCustomKeyEventHandler(event => {
     const clipboard = clipboardShortcut(event, term.hasSelection());

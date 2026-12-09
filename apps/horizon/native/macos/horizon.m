@@ -5,6 +5,15 @@
 #include <string.h>
 #import <ServiceManagement/ServiceManagement.h>
 
+void horizon_prevent_idle_sleep(void) {
+    static id<NSObject> activity;
+    if (!activity) {
+        activity = [NSProcessInfo.processInfo
+            beginActivityWithOptions:NSActivityIdleSystemSleepDisabled | NSActivityUserInitiated
+                              reason:@"Horizon daemon serving remote terminals"];
+    }
+}
+
 @interface HorizonInactiveWindowButtonFill : NSView
 @end
 

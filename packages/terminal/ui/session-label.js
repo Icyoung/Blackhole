@@ -1,5 +1,7 @@
 import {setIcon} from './icons.js';
 
+const renderedTitles = new WeakMap();
+
 const sessionTitleObserver = typeof ResizeObserver === 'function'
   ? new ResizeObserver(entries => {
     const scrollers = new Set();
@@ -13,6 +15,8 @@ const sessionTitleObserver = typeof ResizeObserver === 'function'
   : undefined;
 
 export function renderSessionTitle(element, name) {
+  if (renderedTitles.get(element) === name) return;
+  renderedTitles.set(element, name);
   const marker = /^✳[\uFE0E\uFE0F]?\s+(?=\S)/u.exec(name);
   element.textContent = marker ? name.slice(marker[0].length) : name;
   if (marker) setIcon(element, 'sessionStar');
@@ -26,7 +30,7 @@ export function appendSessionTitle(button, name) {
   button.append(title);
 }
 
-function updateTitleOverflow(title) {
+export function updateTitleOverflow(title) {
   title.toggleAttribute('data-overflow', title.clientWidth > 0 && title.scrollWidth > title.clientWidth);
 }
 

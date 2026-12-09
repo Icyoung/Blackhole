@@ -279,11 +279,12 @@ impl AsyncTun {
     /// On macOS, utun expects a 4-byte AF header before the IP packet.
     /// We prepend AF_INET (2) or AF_INET6 (30) based on the IP version.
     async fn write(&self, buf: &[u8]) -> Result<usize, String> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+
         #[cfg(target_os = "macos")]
         let prefixed_write_buf = if self.transport == TunTransport::NativeTun {
-            if buf.is_empty() {
-                return Ok(0);
-            }
             // Determine AF from IP version nibble
             let af: u32 = if (buf[0] >> 4) == 6 {
                 libc::AF_INET6 as u32
@@ -1383,10 +1384,23 @@ fn parse_utf8_json(packet: &[u8]) -> Option<serde_json::Value> {
 mod tests {
     use super::*;
 
-    use std::os::fd::IntoRawFd;
+    use std::os::fd::{AsRawFd, IntoRawFd};
     use std::os::unix::net::UnixDatagram as StdUnixDatagram;
 
     use tunnel::generate_keypair;
+
+    #[tokio::test]
+    async fn empty_tun_write_does_not_send_a_datagram() {
+        let (daemon, helper) = StdUnixDatagram::pair().unwrap();
+        daemon.set_nonblocking(true).unwrap();
+        helper.set_nonblocking(true).unwrap();
+        let tun = AsyncTun::new(daemon.as_raw_fd(), TunTransport::PacketSocket).unwrap();
+        assert_eq!(tun.write(&[]).await.unwrap(), 0);
+        assert_eq!(
+            helper.recv(&mut [0; 1]).unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
 
     fn build_ipv4_packet(src: Ipv4Addr, dst: Ipv4Addr, payload: &[u8]) -> Vec<u8> {
         let total_len = 20 + payload.len();

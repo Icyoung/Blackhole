@@ -1,5 +1,5 @@
 import {iconButton} from './icons.js';
-import {appendSessionTitle} from './session-label.js';
+import {appendSessionTitle, renderSessionTitle} from './session-label.js';
 
 const groupNameSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
 
@@ -19,20 +19,40 @@ export function renderSessionGroups(list, {
     return button;
   }
 
-  function sessionRow(groupId, id, name) {
-    const session = document.createElement('div');
-    session.className = 'group-session';
+  function sessionRow(groupId, id, name, existing) {
+    const session = existing ?? document.createElement('div');
+    if (!existing) {
+      session.className = 'group-session';
+      session.dataset.sessionId = id;
+    }
     session.toggleAttribute('data-active', active === id);
-    const button = sessionLink(groupId, id, name);
-    button.className = 'group-session-label';
-    if (!nativePhone) button.ondblclick = () => manage('session', groupId, id);
-    if (desktopWorkspace) session.oncontextmenu = event => {
+    let button = existing?.querySelector('.group-session-label');
+    if (button) {
+      button.setAttribute('aria-current', String(active === id));
+      const title = button.querySelector('.session-title');
+      renderSessionTitle(title, name);
+      button.title = title.textContent;
+      button.onclick = () => selectSession(groupId, id);
+    } else {
+      button = sessionLink(groupId, id, name);
+      button.className = 'group-session-label';
+    }
+    button.ondblclick = nativePhone ? null : () => manage('session', groupId, id);
+    session.oncontextmenu = desktopWorkspace ? event => {
       event.preventDefault();
       manage('session', groupId, id);
-    };
-    const menu = iconButton('more', 'Manage ' + name, () => manage('session', groupId, id));
+    } : null;
+    let menu = existing?.querySelector('.icon-button');
+    if (menu) {
+      const label = 'Manage ' + name;
+      menu.title = label;
+      menu.setAttribute('aria-label', label);
+      menu.onclick = () => manage('session', groupId, id);
+    } else {
+      menu = iconButton('more', 'Manage ' + name, () => manage('session', groupId, id));
+    }
     if (nativePhone) menu.disabled = !connected;
-    session.append(button, menu);
+    if (!existing) session.append(button, menu);
     return session;
   }
 
@@ -107,15 +127,20 @@ export function renderSessionGroups(list, {
     }
     row.append(meta);
 
-    const sessions = document.createElement('div');
+    const existingSessions = avatar.parentNode === item ? item.children[2] : null;
+    const sessions = existingSessions ?? document.createElement('div');
     sessions.className = 'group-sessions';
     sessions.hidden = !expanded;
-    for (const {id, name} of host ? sessionsForGroup : matchingSessions) {
-      sessions.append(sessionRow(group.id, id, name));
-    }
+    const previousSessions = new Map(Array.from(sessions.children, node => [node.dataset.sessionId, node]));
+    const sessionEntries = (host ? sessionsForGroup : matchingSessions)
+      .map(({id, name}) => sessionRow(group.id, id, name, previousSessions.get(id)));
+    sessionEntries.forEach((node, index) => {
+      const current = sessions.children[index];
+      if (node !== current) sessions.insertBefore(node, current ?? null);
+    });
+    while (sessions.children.length > sessionEntries.length) sessions.lastElementChild.remove();
     if (avatar.parentNode === item) {
       item.children[1].replaceWith(row);
-      item.children[2].replaceWith(sessions);
     } else {
       item.append(avatar, row, sessions);
     }

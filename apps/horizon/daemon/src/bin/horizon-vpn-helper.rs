@@ -557,7 +557,12 @@ fn run_packet_bridge(
                             "helper bridge failed sending utun packet for {}: {}",
                             interface_name, error
                         );
-                        break;
+                        if !matches!(
+                            error.raw_os_error(),
+                            Some(libc::EAGAIN | libc::ENOBUFS | libc::EINTR)
+                        ) {
+                            break;
+                        }
                     }
                 }
                 Ok(None) => {}
@@ -590,7 +595,13 @@ fn run_packet_bridge(
                             "helper bridge failed writing daemon packet for {}: {}",
                             interface_name, error
                         );
-                        break;
+                        // A packet rejected by utun does not invalidate the device.
+                        if matches!(
+                            error.raw_os_error(),
+                            Some(libc::EBADF | libc::ENXIO | libc::ENODEV)
+                        ) {
+                            break;
+                        }
                     }
                 }
                 Ok(None) => {}
@@ -688,17 +699,17 @@ fn recv_bridge_packet(fd: RawFd, buf: &mut [u8]) -> Result<Option<usize>, String
     Ok(Some(n as usize))
 }
 
-fn send_bridge_packet(fd: RawFd, buf: &[u8]) -> Result<(), String> {
+fn send_bridge_packet(fd: RawFd, buf: &[u8]) -> std::io::Result<()> {
     let sent = unsafe { libc::send(fd, buf.as_ptr() as *const libc::c_void, buf.len(), 0) };
     if sent < 0 {
-        return Err(std::io::Error::last_os_error().to_string());
+        return Err(std::io::Error::last_os_error());
     }
     if sent as usize != buf.len() {
-        return Err(format!(
+        return Err(std::io::Error::other(format!(
             "short bridge packet send: expected {}, wrote {}",
             buf.len(),
             sent
-        ));
+        )));
     }
     Ok(())
 }
@@ -713,7 +724,7 @@ fn utun_af_header(buf: &[u8]) -> [u8; 4] {
     af.to_be_bytes()
 }
 
-fn write_utun_packet(fd: RawFd, buf: &[u8]) -> Result<(), String> {
+fn write_utun_packet(fd: RawFd, buf: &[u8]) -> std::io::Result<()> {
     if buf.is_empty() {
         return Ok(());
     }
@@ -725,14 +736,14 @@ fn write_utun_packet(fd: RawFd, buf: &[u8]) -> Result<(), String> {
     let written =
         unsafe { libc::write(fd, prefixed.as_ptr() as *const libc::c_void, prefixed.len()) };
     if written < 0 {
-        return Err(std::io::Error::last_os_error().to_string());
+        return Err(std::io::Error::last_os_error());
     }
     if written as usize != prefixed.len() {
-        return Err(format!(
+        return Err(std::io::Error::other(format!(
             "short utun write: expected {}, wrote {}",
             prefixed.len(),
             written
-        ));
+        )));
     }
     Ok(())
 }

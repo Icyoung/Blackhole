@@ -7,7 +7,7 @@ import {mountKeyboard} from '../../../packages/terminal/ui/keyboard.js';
 import {mountVoyagerView} from '../../voyager/ui/mount-view.js';
 import {WireGuard} from '../../voyager/ui/wireguard.js';
 import {iconButton, setIcon} from '../../../packages/terminal/ui/icons.js';
-import {appendSessionTitle, observeSessionScroll, renderSessionTitle, updateScrollFade, updateSessionRows} from '../../../packages/terminal/ui/session-label.js';
+import {appendSessionTitle, observeSessionScroll, renderSessionTitle, updateScrollFade, updateSessionRows, updateTitleOverflow} from '../../../packages/terminal/ui/session-label.js';
 import {renderSessionGroups} from '../../../packages/terminal/ui/session-groups.js';
 import {terminalTheme} from '../../../packages/terminal/ui/terminal-theme.js';
 import {defaultQuickActions, mountQuickActions} from '../../../packages/terminal/ui/quick-actions.js';
@@ -74,8 +74,10 @@ let lastStatus = 'Disconnected';
 let liveActivityConnected;
 let liveActivityUpdate = Promise.resolve();
 let sessionDialogTarget;
+let pendingSessionRequest;
 let choosingGroupDirectory = false;
 let currentProfile = {mode: 'lan', address: defaultLan};
+let phoneConnection;
 let hostSettingsMode = 'server';
 const hostSettingsSections = {server: 'general', client: 'connection'};
 let themePreview;
@@ -104,7 +106,7 @@ function status(message) {
   const connected = connection.connected;
   const pairing = message.startsWith('Waiting for Horizon approval');
   const pending = pairing || /^(Connecting|Starting|Restarting)|retrying/.test(message);
-  if (nativeIPhone && !pending && liveActivityConnected !== connected) {
+  if (nativeIPhone && (!pending || liveActivityConnected === true) && liveActivityConnected !== connected) {
     liveActivityConnected = connected;
     liveActivityUpdate = liveActivityUpdate.then(() => invoke('voyager_set_live_activity', {connected}))
       .catch(error => console.warn('Voyager Live Activity:', error));
@@ -118,10 +120,11 @@ function status(message) {
     button.setAttribute('aria-busy', String(pending));
     setIcon(button, connected || pending ? 'wifi' : 'wifiOff');
   }
-  const direct = connected && (currentProfile?.mode === 'lan' || message.includes('WireGuard'));
+  const direct = connected && (currentProfile?.mode === 'lan' || connection.throughWireGuard);
   root.toggleAttribute('data-direct', direct);
   const transport = currentProfile?.mode === 'relay' ? 'Remote' : 'LAN';
-  $('status').textContent = direct ? (message.includes('WireGuard') ? 'Direct P2P' : 'LAN Direct')
+  $('status').textContent = message === 'Connected through WireGuard' ? 'Direct P2P'
+    : message === 'Connected' ? 'LAN Direct'
     : message === 'Disconnected' ? transport + ' · Disconnected'
     : message === 'Connected through Wormhole' ? 'Wormhole Relay' : message;
   $('connection-button').setAttribute('aria-pressed', String(connected));
@@ -149,7 +152,7 @@ function status(message) {
   $('connection-summary').textContent = message;
   for (const button of $('quick-actions').querySelectorAll('[data-needs-connection]')) button.disabled = !connected;
   updateEmpty();
-  if (nativePhone) updateNavigation();
+  updateNavigation();
 }
 
 function updateEmpty() {
@@ -177,7 +180,6 @@ function updateEmpty() {
 const connection = new TerminalConnection({
   receive,
   status,
-  autoReconnect: nativePhone,
   authorized(profile) {
     authorizedProfile = profile;
     if (preferences.vpn) vpn?.prepare(profile);
@@ -190,6 +192,7 @@ const connection = new TerminalConnection({
     closeDialog($('close-session-dialog'));
     if (sessionDialogTarget?.folderPicker) closeDialog($('sessions-dialog'));
     authorizedProfile = undefined;
+    pendingSessionRequest = undefined;
     if (!temporary) vpn?.stop();
     for (const pane of panes.values()) {
       pane.replay.disconnect();
@@ -217,12 +220,10 @@ const connection = new TerminalConnection({
   },
 });
 
-if (nativePhone) {
-  window.addEventListener('online', () => connection.resume());
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) connection.resume();
-  });
-}
+window.addEventListener('online', () => connection.resume());
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) connection.resume();
+});
 
 function sessionIds() {
   return workspace.sessionIds(activeGroup);
@@ -267,7 +268,7 @@ function updateNavigation() {
         phoneSessionOrigin = {query: $('group-search').value, scrollTop: list.scrollTop};
       }
       chooseSession(groupId, undefined, false);
-      connection.command('create', {groupId});
+      requestSession('create', {groupId});
     },
   }));
 }
@@ -296,6 +297,72 @@ function folderName(path) {
   return path.split('/').filter(Boolean).pop() ?? path;
 }
 
+const changedTitles = new Set();
+function queueTitleUpdate(id) {
+  if (workspace.sessionName(id)) return;
+  if (!changedTitles.size) requestAnimationFrame(flushTitleUpdates);
+  changedTitles.add(id);
+}
+
+function updateSessionRowTitle(row, buttonSelector, actionSelector, actionPrefix, name) {
+  const button = row.querySelector(buttonSelector);
+  const title = button.querySelector('.session-title');
+  renderSessionTitle(title, name);
+  button.title = title.textContent;
+  updateTitleOverflow(title);
+  const action = row.querySelector(actionSelector);
+  if (action) {
+    action.title = actionPrefix + name;
+    action.setAttribute('aria-label', action.title);
+  }
+}
+
+function flushTitleUpdates() {
+  const ids = [...changedTitles];
+  changedTitles.clear();
+  const list = $('group-list');
+  const tabs = $('tabs');
+  const filter = $('group-search').value.trim().toLowerCase();
+  let needsNavigation = false;
+  let updatedTabs = false;
+  for (const id of ids) {
+    if (!panes.has(id)) continue;
+    const group = groupFor(id) ?? workspace.groups.find(group => group.id === defaultGroupId);
+    const groupIds = group ? groupSessionIds(group) : [];
+    const name = titleFor(id, groupIds.indexOf(id));
+    if (nativePhone && id === active) renderSessionTitle($('phone-session-title'), name);
+    if (desktopWorkspace && id === active) {
+      const groupName = workspace.groups.find(group => group.id === activeGroup)?.name ?? 'Groups and sessions';
+      const label = groupName + ' / ' + name;
+      $('focus-session-label').textContent = label;
+      $('focus-session-picker').title = label;
+      $('focus-session-picker').setAttribute('aria-label', 'Choose group or session · ' + label);
+    }
+    if (!nativePhone) {
+      renderSessionTitle(panes.get(id).caption, name);
+      const tab = tabs.querySelector('.tab[data-session-id="' + CSS.escape(id) + '"]');
+      if (tab) {
+        updateSessionRowTitle(tab, '.tab-label', '.tab-close', 'Close ', name);
+        updatedTabs = true;
+      }
+    }
+    const row = list.querySelector('.group-session[data-session-id="' + CSS.escape(id) + '"]');
+    if (filter && group) {
+      const matchesGroup = group.name.toLowerCase().includes(filter);
+      const shouldShow = host
+        ? matchesGroup || groupIds.some((sessionId, index) => titleFor(sessionId, index).toLowerCase().includes(filter))
+        : matchesGroup || name.toLowerCase().includes(filter);
+      if (Boolean(row) !== shouldShow) {
+        needsNavigation = true;
+        continue;
+      }
+    }
+    if (row) updateSessionRowTitle(row, '.group-session-label', '.icon-button', 'Manage ', name);
+  }
+  if (needsNavigation) updateNavigation();
+  if (updatedTabs) updateScrollFade(tabs);
+}
+
 function updateTabs() {
   const ids = sessionIds();
   const tabs = $('tabs');
@@ -313,47 +380,20 @@ function updateTabs() {
     updateNavigation();
     return;
   }
-  updateSessionRows(tabs, () => tabs.replaceChildren(...ids.map((id, index) => {
-    const tab = document.createElement('div');
-    tab.className = 'tab';
-    tab.toggleAttribute('data-active', active === id);
-    const button = document.createElement('button');
-    button.className = 'tab-label';
-    const name = titleFor(id, index);
-    appendSessionTitle(button, name);
-    renderSessionTitle(panes.get(id).caption, name);
-    button.setAttribute('aria-current', String(active === id));
-    button.onclick = () => select(id, true);
-    if (!host) button.oncontextmenu = event => {
-      event.preventDefault();
-      openSessionDialog('session', activeGroup, id);
-    };
-    button.draggable = true;
-    button.ondragstart = event => {
-      draggedSession = id;
-      event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', id);
-    };
-    button.ondragover = event => {
-      if (draggedSession && draggedSession !== id) event.preventDefault();
-    };
-    button.ondragend = () => { draggedSession = undefined; };
-    button.ondrop = event => {
-      if (!draggedSession || draggedSession === id) return;
-      event.preventDefault();
-      const oldIndex = ids.indexOf(draggedSession);
-      if (oldIndex < 0) return;
-      connection.command('group_move_session', {
-        sessionId: draggedSession, groupId: activeGroup, oldIndex,
-        newIndex: index > oldIndex ? index + 1 : index,
-      });
-      draggedSession = undefined;
-    };
-    const close = iconButton('close', 'Close ' + name, () => closeSession(id));
-    close.classList.add('tab-close');
-    tab.append(button, close);
-    return tab;
-  })));
+  updateSessionRows(tabs, () => {
+    const previous = new Map(Array.from(tabs.children, tab => [tab.dataset.sessionId, tab]));
+    ids.forEach((id, index) => {
+      const name = titleFor(id, index);
+      const tab = previous.get(id) ?? createTab(id, name);
+      tab.toggleAttribute('data-active', active === id);
+      tab.firstElementChild.setAttribute('aria-current', String(active === id));
+      if (previous.has(id)) updateSessionRowTitle(tab, '.tab-label', '.tab-close', 'Close ', name);
+      renderSessionTitle(panes.get(id).caption, name);
+      const current = tabs.children[index];
+      if (tab !== current) tabs.insertBefore(tab, current ?? null);
+    });
+    while (tabs.children.length > ids.length) tabs.lastElementChild.remove();
+  });
   const position = JSON.stringify([activeGroup, active, ids.indexOf(active)]);
   if (position !== selectedTabPosition) {
     selectedTabPosition = position;
@@ -367,6 +407,48 @@ function updateTabs() {
     });
   }
   updateNavigation();
+}
+
+function createTab(id, name) {
+  const tab = document.createElement('div');
+  tab.className = 'tab';
+  tab.dataset.sessionId = id;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'tab-label';
+  appendSessionTitle(button, name);
+  button.onclick = () => select(id, true);
+  if (!host) button.oncontextmenu = event => {
+    event.preventDefault();
+    openSessionDialog('session', activeGroup, id);
+  };
+  button.draggable = true;
+  button.ondragstart = event => {
+    draggedSession = id;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', id);
+  };
+  button.ondragover = event => {
+    if (draggedSession && draggedSession !== id) event.preventDefault();
+  };
+  button.ondragend = () => { draggedSession = undefined; };
+  button.ondrop = event => {
+    if (!draggedSession || draggedSession === id) return;
+    const ids = sessionIds();
+    const oldIndex = ids.indexOf(draggedSession);
+    const index = ids.indexOf(id);
+    if (oldIndex < 0 || index < 0) return;
+    event.preventDefault();
+    connection.command('group_move_session', {
+      sessionId: draggedSession, groupId: activeGroup, oldIndex,
+      newIndex: index > oldIndex ? index + 1 : index,
+    });
+    draggedSession = undefined;
+  };
+  const close = iconButton('close', 'Close ' + name, () => closeSession(id));
+  close.classList.add('tab-close');
+  tab.append(button, close);
+  return tab;
 }
 
 for (const id of ['tabs', 'group-list']) observeSessionScroll($(id));
@@ -670,7 +752,7 @@ function add(id) {
     },
     onInput: data => sendInput(id, data),
     modifyInput: applyQuickModifiers,
-    onTitleChange: updateTabs,
+    onTitleChange: queueTitleUpdate,
     onSync: fields => connection.command('sync', fields),
   });
   const {body, element, term, replay} = pane;
@@ -710,6 +792,8 @@ function remove(id) {
 
 function receive(message) {
   const {type, sessionId} = message;
+  const requested = pendingSessionRequest !== undefined && message.requestId === pendingSessionRequest;
+  if (requested && ['session_created', 'group_error', 'error'].includes(type)) pendingSessionRequest = undefined;
   if (type === 'folder_tree') {
     receiveGroupFolders(message);
     return;
@@ -744,33 +828,52 @@ function receive(message) {
     }
     for (const id of ids) add(id);
     const selection = ids.has(active) ? active : initialSelection?.id ?? message.activeSessionId;
-    if (selection) {
+    if (Array.isArray(message.groups)) {
+      syncWorkspaceGroups(message, selection);
+    } else {
       const group = groupFor(selection);
       if (group) activeGroup = group.id;
+      select(selection);
     }
-    select(selection);
+    if (typeof message.hostName === 'string' && message.hostName.trim()) {
+      $('product').textContent = message.hostName;
+    }
     if (closedCurrent && !$('groups-dialog').open) openPhoneGroups();
   } else if (type === 'session_created' && typeof sessionId === 'string' && streamMode) {
     add(sessionId);
-    select(sessionId, !nativePhone);
+    const group = groupFor(sessionId);
+    if (requested && group) activeGroup = group.id;
+    const selectNew = requested || (!message.requestId && sessionIds().includes(sessionId));
+    select(selectNew ? sessionId : active, selectNew && !nativePhone);
   } else if (type === 'session_closed' && typeof sessionId === 'string') {
     const closedCurrent = nativePhone && active === sessionId;
     remove(sessionId);
     select(active);
     if (closedCurrent && !$('groups-dialog').open) openPhoneGroups();
   } else if (type === 'group_sync') {
-    workspace.syncGroups(message);
-    const target = initialSelection && panes.has(initialSelection.id) ? initialSelection.id : active;
-    const groupId = groupFor(target)?.id ?? initialSelection?.group ?? activeGroup;
-    groupInfoLoaded = true;
-    initialSelection = undefined;
-    activeGroup = workspace.groups.some(group => group.id === groupId) ? groupId : workspace.groups[0].id;
-    select(target);
+    syncWorkspaceGroups(message, initialSelection && panes.has(initialSelection.id) ? initialSelection.id : active);
   } else if (type === 'group_error' || type === 'error') {
-    status(type === 'group_error' ? 'Unable to update the terminal group' : 'The host returned a protocol error');
+    if (message.requestId && !requested) return;
+    status(message.code === 'session_create_failed' ? 'Horizon could not start the terminal'
+      : type === 'group_error' ? 'Unable to update the terminal group' : 'The host returned a protocol error');
   } else if (type === 'host_info' && typeof message.hostName === 'string' && message.hostName.trim()) {
     $('product').textContent = message.hostName;
   }
+}
+
+function requestSession(type, fields, requestId = hex(crypto.getRandomValues(new Uint8Array(16)))) {
+  if (!connection.connected) return;
+  pendingSessionRequest = requestId;
+  connection.command(type, {...fields, requestId});
+}
+
+function syncWorkspaceGroups(message, target) {
+  workspace.syncGroups(message);
+  const groupId = groupFor(target)?.id ?? initialSelection?.group ?? activeGroup;
+  groupInfoLoaded = true;
+  initialSelection = undefined;
+  activeGroup = workspace.groups.some(group => group.id === groupId) ? groupId : workspace.groups[0].id;
+  select(target);
 }
 
 function openProfile(profile) {
@@ -846,7 +949,7 @@ function setConnectionMode() {
   $('lan-address-label').hidden = relay;
   $('address').required = !relay;
   $('relay-address').required = relay;
-  $('code').required = relay;
+  $('code').required = relay && !nativePhone;
   $('code').placeholder = 'BH-…';
   $('mode-lan').setAttribute('aria-pressed', String(!relay));
   $('mode-relay').setAttribute('aria-pressed', String(relay));
@@ -922,7 +1025,13 @@ for (const mode of ['lan', 'relay']) $('mode-' + mode).onclick = () => {
   setConnectionMode();
 };
 function disconnect() {
-  if (nativePhone) writeStore('connection-paused', true);
+  if (nativePhone) {
+    writeStore('connection-paused', true);
+    if (phoneConnection && !phoneConnection.paused) {
+      savePhoneConnection({...phoneConnection, paused: true})
+        .catch(() => status('Unable to save the paused connection'));
+    }
+  }
   connection.disconnect();
   for (const id of panes.keys()) remove(id);
   closeDialog($('connection-dialog'));
@@ -935,7 +1044,7 @@ function triggerConnect() {
   closeDialog($('connection-dialog'));
   if (connection.connected || root.dataset.connection === 'pending') {
     disconnect();
-  } else if ($('connect').checkValidity()) {
+  } else if ($('connect').checkValidity() && ($('mode').value !== 'relay' || $('code').value.trim())) {
     $('connect').requestSubmit();
   } else {
     openSettings(host ? undefined : 'connection');
@@ -956,7 +1065,7 @@ $('connection-info').onclick = openConnectionStatus;
 $('paste-code').onclick = async () => {
   try {
     const text = await navigator.clipboard.readText();
-    $('code').value = text.replace(/[^a-z\d]/gi, '').toUpperCase().slice(0, 6);
+    $('code').value = text.trim().toUpperCase();
   } catch {
     $('code').focus();
   }
@@ -978,7 +1087,25 @@ $('connect').onsubmit = async event => {
   };
   try {
     profile.code = profile.code.toUpperCase();
-    connectionUrl(profile);
+    const addressOnly = nativePhone && mode === 'relay' && !profile.code;
+    connectionUrl(addressOnly ? {...profile, mode: 'lan'} : profile);
+    if (nativePhone) {
+      await savePhoneConnection({
+        mode, code: profile.code, deviceName: profile.deviceName, paused: addressOnly,
+        relayAddress: mode === 'relay' ? profile.address : phoneConnection?.relayAddress || DEFAULT_RELAY,
+        lanAddress: mode === 'lan' ? profile.address : phoneConnection?.lanAddress || defaultLan,
+      });
+      if (addressOnly) {
+        disconnect();
+        currentProfile = profile;
+        writeStore('profile', profile);
+        setProfileFields(profile);
+        updateEmpty();
+        $('connection-error').textContent = '';
+        await closeSettings();
+        return;
+      }
+    }
     if (profile.mode === 'relay') {
       const credentials = await loadRelayCredentials(profile);
       profile.deviceKey = credentials.deviceKey;
@@ -990,7 +1117,7 @@ $('connect').onsubmit = async event => {
     await closeSettings();
     $('connection-error').textContent = '';
   } catch (error) {
-    $('connection-error').textContent = error instanceof Error ? error.message : 'Unable to load the connection';
+    $('connection-error').textContent = error instanceof Error ? error.message : String(error);
   }
 };
 
@@ -1000,6 +1127,28 @@ function applyConnectionProfile(profile) {
   if (nativePhone) writeStore('connection-paused', false);
   const {deviceKey, publicKey, relayCredential, ...saved} = profile;
   writeStore('profile', saved);
+}
+
+async function savePhoneConnection(settings) {
+  await invoke('voyager_save_phone_connection', {settings});
+  phoneConnection = settings;
+}
+
+async function loadPhoneProfile(legacy) {
+  phoneConnection = await invoke('voyager_load_phone_connection');
+  if (!phoneConnection && legacy?.address) {
+    await savePhoneConnection({
+      mode: legacy.mode, code: legacy.code || '', deviceName: legacy.deviceName || 'Voyager',
+      relayAddress: legacy.mode === 'relay' ? legacy.address : DEFAULT_RELAY,
+      lanAddress: legacy.mode === 'lan' ? legacy.address : defaultLan,
+      paused: Boolean(readStore('connection-paused')),
+    });
+  }
+  if (!phoneConnection) return;
+  const {mode, relayAddress, lanAddress, code, deviceName} = phoneConnection;
+  $('address').value = lanAddress;
+  $('relay-address').value = relayAddress;
+  return {mode, address: mode === 'relay' ? relayAddress : lanAddress, code, deviceName, deviceType: deviceType()};
 }
 
 function saveAppearance() {
@@ -1113,7 +1262,7 @@ document.addEventListener('keydown', event => {
   event.preventDefault();
   $(control).click();
 });
-$('new').onclick = () => connection.command('create', {groupId: activeGroup});
+$('new').onclick = () => requestSession('create', {groupId: activeGroup});
 $('empty-new').onclick = () => $('new').click();
 $('new-compact').onclick = () => {
   if (nativeIOS) closeDialog($('groups-dialog'));
@@ -1379,12 +1528,12 @@ $('sessions-form').onsubmit = event => {
     });
     showGroupFolderStatus('Creating group…');
     updateCreateGroupButton();
-    connection.command('group_create', {name, folder: selectedFolder, requestId: request.id});
+    requestSession('group_create', {name, folder: selectedFolder}, request.id);
     return;
   }
   closeDialog($('sessions-dialog'));
   if (mode === 'create') {
-    if (name) connection.command('group_create', {name});
+    if (name) requestSession('group_create', {name});
     return;
   }
   switch (action) {
@@ -1696,6 +1845,7 @@ async function start() {
       groupId: () => activeGroup, openDialog, closeDialog, openSettings, closeSettings, notifySettings,
       iconButton, folderName, status, openProfile,
     });
+    setInterval(horizonUI.pollRelayStatus, 1800);
     $('host-appearance-description').hidden = false;
     $('host-theme-label').hidden = false;
     document.querySelector('[data-theme-choice="system"]').lastChild.textContent = 'Auto';
@@ -1729,12 +1879,13 @@ async function start() {
     $('connection-button').hidden = nativePhone;
     if (nativePhone) setIcon($('save-connection'), 'save');
     status('Disconnected');
-    const saved = readStore('profile') ?? hostProfile;
+    const legacy = readStore('profile') ?? hostProfile;
+    const saved = nativePhone ? await loadPhoneProfile(legacy) : legacy;
     if (saved) {
       currentProfile = saved;
       setProfileFields(saved);
       updateEmpty();
-      if (!saved.address || (nativePhone && readStore('connection-paused'))) return;
+      if (!saved.address || (nativePhone && phoneConnection?.paused)) return;
       if (saved.mode === 'lan') openProfile(saved);
       else {
         if (!saved.code?.startsWith('BH-')) return;

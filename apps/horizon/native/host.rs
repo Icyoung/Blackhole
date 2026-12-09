@@ -292,6 +292,12 @@ fn start_daemon(app: &AppHandle) -> Result<String, String> {
         .or_else(|| recorded.as_ref().map(|runtime| runtime.port))
         .unwrap_or(settings.lan_port);
     let endpoint = format!("ws://127.0.0.1:{port}/ws");
+
+    #[cfg(target_os = "macos")]
+    if settings.vpn_enabled && !helper_is_listening(&dir) {
+        let _ = unsafe { horizon_helper_register(1) };
+    }
+
     if daemon_status(&dir, port).is_some() {
         active.port = Some(port);
         if let Some(runtime) = recorded.filter(|runtime| runtime.port == port) {
@@ -304,11 +310,6 @@ fn start_daemon(app: &AppHandle) -> Result<String, String> {
 
     if TcpStream::connect_timeout(&address(port), Duration::from_millis(150)).is_ok() {
         return Err(format!("Port {port} is already in use"));
-    }
-
-    #[cfg(target_os = "macos")]
-    if settings.vpn_enabled && !helper_is_listening(&dir) {
-        let _ = unsafe { horizon_helper_register(1) };
     }
 
     let mut child = daemon_command(&dir, &settings)?
@@ -490,7 +491,9 @@ pub async fn host_status(app: AppHandle) -> Result<Value, String> {
     let mut status = call(app.clone(), "GET", "/status", None).await?;
     // The daemon may have been started by an older app with credentials in its URL.
     status["wormhole"].as_object_mut().map(|value| {
+        let enabled = value.get("url").and_then(Value::as_str).is_some_and(|url| !url.is_empty());
         value.remove("url");
+        value.insert("enabled".into(), json!(enabled));
         value.remove("lastError");
     });
     if let Some(lan) = status["lan"].as_object_mut() {
@@ -657,11 +660,17 @@ pub fn host_vpn_helper(app: AppHandle, open_settings: bool) -> Result<&'static s
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
+    fn horizon_prevent_idle_sleep();
     fn horizon_align_window_buttons(window: *mut std::ffi::c_void);
     fn horizon_restore_bookmarks();
     fn horizon_choose_folder(remember: std::ffi::c_int) -> *mut std::ffi::c_char;
     fn horizon_forget_folder(path: *const std::ffi::c_char);
     fn horizon_free_string(path: *mut std::ffi::c_char);
+}
+
+#[cfg(target_os = "macos")]
+pub fn prevent_idle_sleep() {
+    unsafe { horizon_prevent_idle_sleep() };
 }
 
 #[cfg(target_os = "macos")]

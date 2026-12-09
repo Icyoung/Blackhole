@@ -41,11 +41,12 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{broadcast, mpsc, oneshot, watch, Mutex, Notify};
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 const VPN_SERVER_IP_STR: &str = "10.13.37.1";
 const RELAY_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const RELAY_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const WG_NETCHECK_VPN_CONFIG_WAIT: Duration = Duration::from_secs(3);
 const WG_NETCHECK_RESOLVE_RETRY: Duration = Duration::from_secs(5);
 const WG_NETCHECK_RESOLVE_ATTEMPTS: u8 = 12;
@@ -2302,19 +2303,10 @@ async fn handle_lan_incoming(
                 "list" => {
                     let _ = send_session_list(state, sink, remote_addr, vpn_peer).await;
                 }
-                "create" => {
-                    let group_id = value.get("groupId").and_then(|v| v.as_str());
-                    let session_id = create_session_in_group(state, group_id)
-                        .await
-                        .map_err(|_| ())?;
-                    // Reply to requester (LAN behavior).
-                    let msg = encode_json(json!({
-                        "type": "session_created",
-                        "sessionId": session_id,
-                    }));
-                    let _ = sink.send(AxumMessage::Text(msg.clone())).await;
-                    // Also notify wormhole clients, to match current Horizon behavior.
-                    let _ = state.wormhole_broadcast.send(BroadcastMsg::Text(msg));
+                "create" | "group_create" => {
+                    if let Err(reply) = create_terminal_from_socket(state, ty, &value).await {
+                        let _ = sink.send(AxumMessage::Text(reply)).await;
+                    }
                 }
                 "close" => {
                     let Some(session_id) = value.get("sessionId").and_then(|v| v.as_str()) else {
@@ -2334,8 +2326,8 @@ async fn handle_lan_incoming(
                     }
                     let delta = terminal_sync_delta(state, session_id, &value).await;
                     let message = match request_id {
-                        Some(id) => AxumMessage::Binary(delta.encode_raw(session_id, id)),
-                        None => AxumMessage::Text(delta.encode_legacy(session_id)),
+                        Some(id) => AxumMessage::Binary(delta.encode_raw(session_id, id, None)),
+                        None => AxumMessage::Text(delta.encode_legacy(session_id, None)),
                     };
                     let _ = sink.send(message).await;
                 }
@@ -2346,13 +2338,6 @@ async fn handle_lan_incoming(
                 "folder_tree" => {
                     let reply = authorized_folders::reply(state.data_dir.clone(), &value).await;
                     let _ = sink.send(AxumMessage::Text(encode_json(reply))).await;
-                }
-                "group_create" => {
-                    let (reply, notification) = create_group_reply(state, &value).await;
-                    let _ = sink.send(AxumMessage::Text(reply)).await;
-                    if let Some(notification) = notification {
-                        let _ = state.wormhole_broadcast.send(BroadcastMsg::Text(notification));
-                    }
                 }
                 "group_rename" => {
                     let group_id = value.get("groupId").and_then(|v| v.as_str());
@@ -3263,25 +3248,40 @@ struct HistoryDelta {
 }
 
 impl HistoryDelta {
-    fn encode_legacy(&self, session_id: &str) -> String {
-        encode_json(json!({
+    fn encode_legacy(&self, session_id: &str, reply_to: Option<&str>) -> String {
+        let mut reply = json!({
             "type": "session_sync",
             "sessionId": session_id,
             "offset": self.offset,
             "nextOffset": self.next_offset,
             "reset": self.reset,
             "content": String::from_utf8_lossy(&self.content),
-        }))
+        });
+        if let Some(reply_to) = reply_to {
+            reply["relayReplyTo"] = reply_to.into();
+        }
+        encode_json(reply)
     }
 
-    fn encode_raw(&self, session_id: &str, request_id: u128) -> Vec<u8> {
-        let mut payload = Vec::with_capacity(25 + self.content.len());
-        payload.extend_from_slice(&request_id.to_be_bytes());
-        payload.extend_from_slice(&(self.offset as u64).to_be_bytes());
-        payload.push(u8::from(self.reset));
-        payload.extend_from_slice(&self.content);
-        encode_binary(BinaryType::Snapshot, session_id, &payload)
+    fn encode_raw(&self, session_id: &str, request_id: u128, reply_to: Option<&str>) -> Vec<u8> {
+        let route_length = reply_to.map_or(0, |id| 4 + id.len());
+        let mut frame = Vec::with_capacity(route_length + 4 + session_id.len() + 25 + self.content.len());
+        if let Some(reply_to) = reply_to {
+            // The relay strips this header before sending the standard snapshot to Voyager.
+            frame.extend_from_slice(&[1, 8, 0, 32]);
+            frame.extend_from_slice(reply_to.as_bytes());
+        }
+        write_binary_header(&mut frame, BinaryType::Snapshot, session_id);
+        frame.extend_from_slice(&request_id.to_be_bytes());
+        frame.extend_from_slice(&(self.offset as u64).to_be_bytes());
+        frame.push(u8::from(self.reset));
+        frame.extend_from_slice(&self.content);
+        frame
     }
+}
+
+fn relay_reply_to(value: &serde_json::Value) -> Option<&str> {
+    value["relayReplyTo"].as_str().filter(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 fn terminal_sync_id(value: &serde_json::Value) -> Option<u128> {
@@ -3796,8 +3796,14 @@ fn decode_binary(data: &[u8]) -> Option<DecodedBinary> {
 }
 
 fn encode_binary(ty: BinaryType, session_id: &str, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4 + session_id.len() + payload.len());
+    write_binary_header(&mut out, ty, session_id);
+    out.extend_from_slice(payload);
+    out
+}
+
+fn write_binary_header(out: &mut Vec<u8>, ty: BinaryType, session_id: &str) {
     let sid = session_id.as_bytes();
-    let mut out = Vec::with_capacity(4 + sid.len() + payload.len());
     out.push(1);
     out.push(match ty {
         BinaryType::Stdin => 1,
@@ -3811,8 +3817,6 @@ fn encode_binary(ty: BinaryType, session_id: &str, payload: &[u8]) -> Vec<u8> {
     let len = (sid.len() as u16).to_be_bytes();
     out.extend_from_slice(&len);
     out.extend_from_slice(sid);
-    out.extend_from_slice(payload);
-    out
 }
 
 fn build_pong_message() -> Vec<u8> {
@@ -4451,22 +4455,50 @@ async fn handle_group_list(
     let _ = sink.send(AxumMessage::Text(encode_json(payload))).await;
 }
 
-async fn create_group_reply(
+async fn create_terminal_from_socket(
+    state: &Arc<AppState>,
+    command: &str,
+    request: &serde_json::Value,
+) -> Result<(), String> {
+    let request_id = request["requestId"].as_str();
+    let session_id = if command == "group_create" {
+        create_group_from_socket(state, request).await?
+    } else {
+        create_session_in_group(state, request["groupId"].as_str())
+            .await
+            .map_err(|error| {
+                warn!(%error, "could not start a terminal");
+                encode_json(json!({
+                    "type": "error",
+                    "requestId": request_id,
+                    "code": "session_create_failed",
+                    "message": "Horizon could not start the terminal.",
+                }))
+            })?
+    };
+    let mut event = json!({"type": "session_created", "sessionId": session_id});
+    if let Some(request_id) = request_id {
+        event["requestId"] = request_id.into();
+    }
+    let event = BroadcastMsg::Text(encode_json(event));
+    let _ = state.lan_broadcast.send(event.clone());
+    let _ = state.wormhole_broadcast.send(event);
+    Ok(())
+}
+
+async fn create_group_from_socket(
     state: &Arc<AppState>,
     request: &serde_json::Value,
-) -> (String, Option<String>) {
+) -> Result<String, String> {
     let request_id = request.get("requestId").and_then(|value| value.as_str());
     let name = request.get("name").and_then(|value| value.as_str());
     let error_reply = |code: &str, message: &str| {
-        (
-            encode_json(json!({
-                "type": "group_error",
-                "requestId": request_id,
-                "code": code,
-                "message": message,
-            })),
-            None,
-        )
+        Err(encode_json(json!({
+            "type": "group_error",
+            "requestId": request_id,
+            "code": code,
+            "message": message,
+        })))
     };
 
     let mut folder = None;
@@ -4494,14 +4526,7 @@ async fn create_group_reply(
         folder,
     };
     match create_session_with_command(state, None, None, None, cwd.as_deref(), Some(group)).await {
-        Ok(session_id) => {
-            let mut event = json!({"type": "session_created", "sessionId": session_id});
-            let notification = encode_json(event.clone());
-            if let Some(request_id) = request_id {
-                event["requestId"] = json!(request_id);
-            }
-            (encode_json(event), Some(notification))
-        }
+        Ok(session_id) => Ok(session_id),
         Err(error) => {
             warn!(%error, "could not start a terminal for the new group");
             error_reply("session_create_failed", "Horizon could not start a terminal in the new group.")
@@ -4738,20 +4763,43 @@ async fn send_group_error(
 
 // ============ Group Message Handlers (Wormhole) ============
 
-type WormholeSink = futures_util::stream::SplitSink<
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
-    tokio_tungstenite::tungstenite::Message,
->;
+struct WormholeSink {
+    sink: futures_util::stream::SplitSink<
+        tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+        tokio_tungstenite::tungstenite::Message,
+    >,
+    failure: Option<WormholeConnectError>,
+}
 
-async fn handle_group_list_wormhole(state: &Arc<AppState>, sink: &mut WormholeSink) {
+impl WormholeSink {
+    async fn send(&mut self, message: tokio_tungstenite::tungstenite::Message) -> Result<(), ()> {
+        if self.failure.is_some() {
+            return Err(());
+        }
+        self.failure = match tokio::time::timeout(RELAY_WRITE_TIMEOUT, self.sink.send(message)).await {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(error)) => Some(WormholeConnectError {
+                kind: "write_failed",
+                message: error.to_string(),
+            }),
+            Err(_) => Some(relay_write_timeout()),
+        };
+        Err(())
+    }
+}
+
+fn relay_write_timeout() -> WormholeConnectError {
+    WormholeConnectError {
+        kind: "timeout",
+        message: "Timed out writing to Wormhole".into(),
+    }
+}
+
+async fn handle_group_list_wormhole(state: &Arc<AppState>) {
     let groups = state.groups.lock().await;
     let session_names = state.session_names.lock().await;
     let payload = build_group_sync_payload(&groups, &session_names);
-    let _ = sink
-        .send(tokio_tungstenite::tungstenite::Message::Text(encode_json(
-            payload,
-        )))
-        .await;
+    let _ = state.wormhole_broadcast.send(BroadcastMsg::Text(encode_json(payload)));
 }
 
 async fn handle_group_rename_wormhole(
@@ -6397,6 +6445,9 @@ fn spawn_wg_netcheck_keepalive_task(state: Arc<AppState>) {
 }
 
 async fn wait_for_wg_netcheck_or_timeout(state: &Arc<AppState>) {
+    if state.wg_peer_tx.lock().await.is_none() {
+        return;
+    }
     {
         let observed = state.wg_observed_endpoints.lock().await;
         if has_wormhole_netcheck_observation(&observed) {
@@ -6419,25 +6470,22 @@ async fn wait_for_wg_netcheck_or_timeout(state: &Arc<AppState>) {
 
 async fn run_wormhole(state: Arc<AppState>, base_url: String) {
     loop {
-        match connect_wormhole(&state, &base_url).await {
-            Ok(()) => {
-                warn!("wormhole connection ended, reconnecting");
-            }
-            Err(err) => {
-                warn!("wormhole connect failed: {} ({})", err.kind, err.message);
-                let mut wh = state.wormhole_state.lock().await;
-                wh.last_error_kind = Some(err.kind.to_string());
-                wh.last_error = Some(err.message);
-                wh.last_error_at = Some(now_iso8601());
-            }
-        }
+        let result = connect_wormhole(&state, &base_url).await;
         {
             let mut wh = state.wormhole_state.lock().await;
             wh.connected = false;
+            match result {
+                Ok(()) => warn!("wormhole connection ended, reconnecting"),
+                Err(err) => {
+                    warn!("wormhole connect failed: {} ({})", err.kind, err.message);
+                    wh.last_error_kind = Some(err.kind.to_string());
+                    wh.last_error = Some(err.message);
+                    wh.last_error_at = Some(now_iso8601());
+                }
+            }
         }
-        {
-            *state.pending_pairing.lock().await = None;
-        }
+        *state.pending_pairing.lock().await = None;
+        *state.wormhole_sender.lock().await = None;
         // Reset subscriber count so stale counts don't suppress the PTY
         // stream after reconnect (session_assigned re-initialises it).
         state.wormhole_subscriber_count.store(0, Ordering::SeqCst);
@@ -6499,13 +6547,25 @@ async fn connect_wormhole(
         message: error.to_string(),
     })?;
     let hello = encode_json(json!({"type": "relay_auth", "credential": credential}));
-    ws.send(Message::Text(hello)).await.map_err(|error| classify_wormhole_ws_error(&error))?;
-    let result = tokio::time::timeout(RELAY_CONNECT_TIMEOUT, ws.next()).await;
-    let Ok(Some(Ok(Message::Text(text)))) = result else {
-        return Err(WormholeConnectError {
-            kind: "relay_auth",
-            message: "Wormhole did not assign a session".into(),
-        });
+    tokio::time::timeout(RELAY_WRITE_TIMEOUT, ws.send(Message::Text(hello)))
+        .await
+        .map_err(|_| relay_write_timeout())?
+        .map_err(|error| classify_wormhole_ws_error(&error))?;
+    let text = match tokio::time::timeout(RELAY_CONNECT_TIMEOUT, ws.next()).await {
+        Ok(Some(Ok(Message::Text(text)))) => text,
+        Ok(Some(Err(error))) => return Err(classify_wormhole_ws_error(&error)),
+        Ok(_) => {
+            return Err(WormholeConnectError {
+                kind: "relay_protocol",
+                message: "Wormhole closed the connection or sent an unexpected session assignment".into(),
+            });
+        }
+        Err(_) => {
+            return Err(WormholeConnectError {
+                kind: "timeout",
+                message: "Timed out waiting for Wormhole to assign a session".into(),
+            });
+        }
     };
     let response: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
     if response["type"] != "session_assigned" {
@@ -6538,100 +6598,105 @@ async fn connect_wormhole(
     }
 
 
-    {
-        let mut wh = state.wormhole_state.lock().await;
-        wh.connected = true;
-        // Keep previous session_id until replaced by session_assigned.
-        wh.last_error_kind = None;
-        wh.last_error = None;
-        wh.last_error_at = None;
-    }
-
-    let (mut write, mut read) = ws.split();
+    let (sink, mut read) = ws.split();
+    let mut write = WormholeSink { sink, failure: None };
     let mut broadcast_rx = state.wormhole_broadcast.subscribe();
-    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<tokio_tungstenite::tungstenite::Message>();
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<Message>();
+    let (vpn_tx, mut vpn_rx) = mpsc::channel::<serde_json::Value>(16);
     let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(5));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_incoming = tokio::time::Instant::now();
     {
         let mut sender = state.wormhole_sender.lock().await;
-        *sender = Some(cmd_tx);
+        *sender = Some(cmd_tx.clone());
     }
 
-    struct SenderGuard {
-        state: Arc<AppState>,
-    }
-    impl Drop for SenderGuard {
-        fn drop(&mut self) {
-            // Best-effort cleanup; don't block.
-            if let Ok(mut sender) = self.state.wormhole_sender.try_lock() {
-                *sender = None;
-            }
-        }
-    }
-    let _sender_guard = SenderGuard {
-        state: state.clone(),
-    };
-    let _ = handle_wormhole_incoming(state, Message::Text(text), &mut write).await;
-
-    // Send host info immediately (best-effort).
-    let _ = write
-        .send(tokio_tungstenite::tungstenite::Message::Text(encode_json(
-            json!({"type":"host_info","hostName": state.host_name}),
-        )))
-        .await;
+    let _ = handle_wormhole_incoming(state, Message::Text(text), &mut write, &vpn_tx).await;
 
     vpn_signaling::publish_horizon_endpoint_on_wormhole_connect(state).await;
     request_wg_netcheck(state).await;
 
-    loop {
-        tokio::select! {
-            msg = read.next() => {
-                let Some(Ok(msg)) = msg else { return Ok(()) };
-                last_incoming = tokio::time::Instant::now();
-                if handle_wormhole_incoming(state, msg, &mut write).await.is_err() {
-                    return Ok(());
+    // Keep peer updates ordered on this connection without making terminal
+    // traffic and WebSocket heartbeats wait for UDP netcheck or peer setup.
+    let vpn_signaling = async {
+        while let Some(value) = vpn_rx.recv().await {
+            wait_for_wg_netcheck_or_timeout(state).await;
+            let (reply_tx, mut reply_rx) = mpsc::unbounded_channel();
+            vpn_signaling::handle_vpn_control(state, &value, reply_tx).await;
+            while let Some(reply) = reply_rx.recv().await {
+                if cmd_tx.send(Message::Text(encode_json(reply))).is_err() {
+                    return;
                 }
             }
+        }
+    };
+    tokio::pin!(vpn_signaling);
+
+    while write.failure.is_none() {
+        tokio::select! {
+            msg = read.next() => {
+                let msg = match msg {
+                    Some(Ok(Message::Close(frame))) => {
+                        info!(?frame, "Wormhole closed the WebSocket");
+                        break;
+                    }
+                    Some(Ok(msg)) => msg,
+                    Some(Err(error)) => return Err(WormholeConnectError {
+                        kind: "read_failed",
+                        message: error.to_string(),
+                    }),
+                    None => break,
+                };
+                last_incoming = tokio::time::Instant::now();
+                if handle_wormhole_incoming(state, msg, &mut write, &vpn_tx).await.is_err() {
+                    break;
+                }
+            }
+            _ = &mut vpn_signaling => break,
             cmd = cmd_rx.recv() => {
-                let Some(cmd) = cmd else { return Ok(()) };
+                let Some(cmd) = cmd else { break };
                 if write.send(cmd).await.is_err() {
-                    return Ok(());
+                    break;
                 }
             }
             out = broadcast_rx.recv() => {
-                let Ok(out) = out else { return Ok(()) };
+                let out = match out {
+                    Ok(out) => out,
+                    Err(error) => return Err(WormholeConnectError {
+                        kind: "stream_interrupted",
+                        message: error.to_string(),
+                    }),
+                };
                 let msg = match out {
                     BroadcastMsg::Text(text) => tokio_tungstenite::tungstenite::Message::Text(text),
                     BroadcastMsg::Binary(bytes) => tokio_tungstenite::tungstenite::Message::Binary(bytes),
                 };
                 if write.send(msg).await.is_err() {
-                    return Ok(());
+                    break;
                 }
             }
             _ = heartbeat.tick() => {
                 if last_incoming.elapsed() > std::time::Duration::from_secs(20) {
-                    debug!("wormhole heartbeat timeout, reconnecting silently");
-                    return Ok(());
+                    return Err(WormholeConnectError {
+                        kind: "timeout",
+                        message: "Wormhole did not respond to heartbeats".into(),
+                    });
                 }
                 let ping = encode_json(json!({"type":"ping"}));
                 if write.send(tokio_tungstenite::tungstenite::Message::Text(ping)).await.is_err() {
-                    return Ok(());
+                    break;
                 }
             }
         }
     }
+    write.failure.map_or(Ok(()), Err)
 }
 
 async fn handle_wormhole_incoming(
     state: &Arc<AppState>,
     msg: tokio_tungstenite::tungstenite::Message,
-    write: &mut futures_util::stream::SplitSink<
-        tokio_tungstenite::WebSocketStream<
-            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-        >,
-        tokio_tungstenite::tungstenite::Message,
-    >,
+    write: &mut WormholeSink,
+    vpn_tx: &mpsc::Sender<serde_json::Value>,
 ) -> Result<(), ()> {
     match msg {
         tokio_tungstenite::tungstenite::Message::Text(text) => {
@@ -6665,6 +6730,10 @@ async fn handle_wormhole_incoming(
                         info!("wormhole session assigned: {session_id}");
                         let mut wh = state.wormhole_state.lock().await;
                         wh.session_id = Some(session_id.to_string());
+                        wh.connected = true;
+                        wh.last_error_kind = None;
+                        wh.last_error = None;
+                        wh.last_error_at = None;
                     }
                     // Initialise the subscriber counter from the relay's current
                     // voyager count so a reconnecting Horizon gates correctly.
@@ -6712,12 +6781,18 @@ async fn handle_wormhole_incoming(
                     );
                 }
                 "list" => {
+                    let groups = state.groups.lock().await;
+                    let session_names = state.session_names.lock().await;
                     let ids = list_session_ids(state).await;
-                    let _ = write
-                        .send(tokio_tungstenite::tungstenite::Message::Text(encode_json(
-                            json!({"type":"session_list","sessions": ids,"terminalStream":2}),
-                        )))
-                        .await;
+                    let mut catalog = build_group_sync_payload(&groups, &session_names);
+                    catalog["type"] = "session_list".into();
+                    catalog["sessions"] = json!(ids);
+                    catalog["terminalStream"] = 2.into();
+                    catalog["hostName"] = json!(state.host_name);
+                    if let Some(reply_to) = relay_reply_to(&value) {
+                        catalog["relayReplyTo"] = reply_to.into();
+                    }
+                    let _ = state.wormhole_broadcast.send(BroadcastMsg::Text(encode_json(catalog)));
                 }
                 "sync" => {
                     let Some(session_id) = value.get("sessionId").and_then(|v| v.as_str()) else {
@@ -6729,24 +6804,17 @@ async fn handle_wormhole_incoming(
                         state.wormhole_offset_stream.store(true, Ordering::SeqCst);
                     }
                     let delta = terminal_sync_delta(state, session_id, &value).await;
+                    let reply_to = relay_reply_to(&value);
                     let message = match request_id {
-                        Some(id) => Message::Binary(delta.encode_raw(session_id, id)),
-                        None => Message::Text(delta.encode_legacy(session_id)),
+                        Some(id) => Message::Binary(delta.encode_raw(session_id, id, reply_to)),
+                        None => Message::Text(delta.encode_legacy(session_id, reply_to)),
                     };
                     let _ = write.send(message).await;
                 }
-                "create" => {
-                    let group_id = value.get("groupId").and_then(|v| v.as_str());
-                    let session_id = create_session_in_group(state, group_id)
-                        .await
-                        .map_err(|_| ())?;
-                    // Notify LAN clients and Wormhole clients (via the same WS).
-                    let msg =
-                        encode_json(json!({"type":"session_created","sessionId": session_id}));
-                    let _ = state.lan_broadcast.send(BroadcastMsg::Text(msg.clone()));
-                    let _ = write
-                        .send(tokio_tungstenite::tungstenite::Message::Text(msg))
-                        .await;
+                "create" | "group_create" => {
+                    if let Err(reply) = create_terminal_from_socket(state, ty, &value).await {
+                        let _ = write.send(tokio_tungstenite::tungstenite::Message::Text(reply)).await;
+                    }
                 }
                 "close" => {
                     let Some(session_id) = value.get("sessionId").and_then(|v| v.as_str()) else {
@@ -6756,22 +6824,13 @@ async fn handle_wormhole_incoming(
                 }
                 // Group management
                 "group_list" => {
-                    handle_group_list_wormhole(state, write).await;
+                    handle_group_list_wormhole(state).await;
                 }
                 "folder_tree" => {
                     let reply = authorized_folders::reply(state.data_dir.clone(), &value).await;
                     let _ = write
                         .send(tokio_tungstenite::tungstenite::Message::Text(encode_json(reply)))
                         .await;
-                }
-                "group_create" => {
-                    let (reply, notification) = create_group_reply(state, &value).await;
-                    let _ = write
-                        .send(tokio_tungstenite::tungstenite::Message::Text(reply))
-                        .await;
-                    if let Some(notification) = notification {
-                        let _ = state.lan_broadcast.send(BroadcastMsg::Text(notification));
-                    }
                 }
                 "group_rename" => {
                     let group_id = value.get("groupId").and_then(|v| v.as_str());
@@ -6860,15 +6919,8 @@ async fn handle_wormhole_incoming(
                     }
                 }
                 ty if vpn_signaling::is_vpn_control_type(ty) => {
-                    wait_for_wg_netcheck_or_timeout(state).await;
-                    let (reply_tx, mut reply_rx) = mpsc::unbounded_channel();
-                    vpn_signaling::handle_vpn_control(state, &value, reply_tx).await;
-                    while let Some(reply) = reply_rx.recv().await {
-                        let _ = write
-                            .send(tokio_tungstenite::tungstenite::Message::Text(encode_json(
-                                reply,
-                            )))
-                            .await;
+                    if vpn_tx.try_send(value).is_err() {
+                        warn!("dropping WireGuard signaling message because its queue is full");
                     }
                 }
                 _ => {}
@@ -6946,12 +6998,7 @@ fn classify_wormhole_ws_error(err: &tokio_tungstenite::tungstenite::Error) -> Wo
 async fn handle_voyager_connect_wormhole(
     state: &Arc<AppState>,
     value: &serde_json::Value,
-    write: &mut futures_util::stream::SplitSink<
-        tokio_tungstenite::WebSocketStream<
-            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-        >,
-        tokio_tungstenite::tungstenite::Message,
-    >,
+    write: &mut WormholeSink,
 ) {
     let Some(relay_pairing_id) = value["pairingId"].as_str() else { return };
     let device_key = value
