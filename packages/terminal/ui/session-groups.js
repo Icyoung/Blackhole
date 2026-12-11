@@ -4,7 +4,7 @@ import {appendSessionTitle, renderSessionTitle} from './session-label.js';
 const groupNameSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
 
 export function renderSessionGroups(list, {
-  workspace, search, connected, nativePhone, desktopWorkspace, host, active, activeGroup,
+  workspace, search, connected, pending = false, nativePhone, desktopWorkspace, host, active, activeGroup,
   expandedPhoneGroups, foldedGroups, selectGroup, selectSession, manage, showSidebar, redraw, createSession,
 }) {
   const available = connected || workspace.panes.size > 0;
@@ -147,10 +147,57 @@ export function renderSessionGroups(list, {
     entries.push(item);
   }
   if (!entries.length) {
-    const message = document.createElement('p');
-    message.className = 'no-groups';
-    message.textContent = nativePhone && !available ? 'Sessions appear when Horizon is connected.' : 'No matching groups or sessions';
-    entries.push(message);
+    if (nativePhone && !available && pending) {
+      const skeleton = document.createElement('div');
+      skeleton.className = 'groups-skeleton';
+      skeleton.setAttribute('aria-busy', 'true');
+      skeleton.setAttribute('aria-label', 'Connecting');
+      const groups = [
+        {title: '34%', sessions: ['58%', '42%']},
+        {title: '46%', sessions: []},
+        {title: '28%', sessions: []},
+        {title: '40%', sessions: []},
+      ];
+      groups.forEach((spec, index) => {
+        const group = document.createElement('div');
+        group.className = 'skeleton-group';
+        group.style.setProperty('--skeleton-index', String(index));
+        const header = document.createElement('div');
+        header.className = 'skeleton-group-row';
+        const icon = document.createElement('span');
+        icon.className = 'skeleton-bar skeleton-group-icon';
+        const title = document.createElement('span');
+        title.className = 'skeleton-bar skeleton-group-title';
+        title.style.width = spec.title;
+        const actions = document.createElement('span');
+        actions.className = 'skeleton-group-actions';
+        const dotA = document.createElement('span');
+        dotA.className = 'skeleton-bar skeleton-dot';
+        const dotB = document.createElement('span');
+        dotB.className = 'skeleton-bar skeleton-dot';
+        actions.append(dotA, dotB);
+        header.append(icon, title, actions);
+        group.append(header);
+        for (const width of spec.sessions) {
+          const row = document.createElement('div');
+          row.className = 'skeleton-session';
+          const bar = document.createElement('span');
+          bar.className = 'skeleton-bar skeleton-session-title';
+          bar.style.width = width;
+          const dot = document.createElement('span');
+          dot.className = 'skeleton-bar skeleton-dot';
+          row.append(bar, dot);
+          group.append(row);
+        }
+        skeleton.append(group);
+      });
+      entries.push(skeleton);
+    } else {
+      const message = document.createElement('p');
+      message.className = 'no-groups';
+      message.textContent = nativePhone && !available ? 'Sessions appear when Horizon is connected.' : 'No matching groups or sessions';
+      entries.push(message);
+    }
   }
   // Keep existing avatars attached so a click can select without interrupting a double click.
   entries.forEach((item, index) => {

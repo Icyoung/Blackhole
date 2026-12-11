@@ -57,7 +57,7 @@ export function mountHorizonControls({
 
   $('sidebar-connection').onclick = () => {
     if (isClientMode()) {
-      $('connection-info').click();
+      openConnectionStatus();
       return;
     }
     openDialog($('host-connection-dialog'));

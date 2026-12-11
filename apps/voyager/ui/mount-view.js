@@ -1,6 +1,6 @@
 import {setIcon} from '../../../packages/terminal/ui/icons.js';
 
-export function mountVoyagerView({$, root, nativeIOS, nativePhone, nativeIPhone, desktopWorkspace, openPhoneGroups, openRequestedGroups}) {
+export function mountVoyagerView({$, root, nativeIOS, phoneLayout, nativeIPhone, openPhoneGroups, openRequestedGroups}) {
   if (nativeIOS) {
     root.setAttribute('data-native-ios', '');
     if (window.visualViewport) {
@@ -16,16 +16,11 @@ export function mountVoyagerView({$, root, nativeIOS, nativePhone, nativeIPhone,
       updateViewport();
     }
   }
-  if (nativeIOS || nativePhone) {
-    $('phone-groups-entry').hidden = false;
-    $('groups-button').hidden = true;
-    $('grid').hidden = nativePhone;
-    $('close-groups').setAttribute('aria-label', 'Back to terminals');
-    $('groups-dialog').append(document.querySelector('.voyager-header'));
-  }
-  if (!desktopWorkspace) $('groups-dialog').append($('group-navigation'));
-  if (nativePhone) {
+  if (phoneLayout) {
     root.setAttribute('data-native-phone', '');
+    $('groups-dialog').append($('group-navigation'));
+    $('phone-groups-entry').hidden = false;
+    $('grid').hidden = true;
     $('phone-session-title').hidden = false;
     $('phone-session-list-actions').hidden = false;
     $('phone-groups-entry').setAttribute('aria-label', 'Back to sessions');
@@ -37,12 +32,9 @@ export function mountVoyagerView({$, root, nativeIOS, nativePhone, nativeIPhone,
     terminal.append($('phone-groups-entry'), $('phone-theme-toggle'));
     $('groups-heading').textContent = 'Voyager';
     $('phone-connection-action').hidden = false;
+    $('settings-button').hidden = false;
     $('close-groups').hidden = true;
     $('focus-mode').hidden = true;
-    $('new-compact').hidden = true;
-    $('compact-row').hidden = true;
-    document.querySelector('.voyager-header').hidden = true;
-    $('groups-dialog').querySelector('.groups-heading').append($('settings-button'));
     openPhoneGroups();
     if (nativeIPhone) {
       const consume = () => openRequestedGroups().catch(() => {});

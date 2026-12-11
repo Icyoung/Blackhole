@@ -21,22 +21,12 @@
     <section class="workspace" aria-label="Terminal workspace">
       <button id="phone-groups-entry" class="icon-button" type="button" data-icon="chevron" aria-label="Open groups and sessions" aria-haspopup="dialog" aria-controls="groups-dialog" hidden></button>
       <span id="phone-session-title" class="visually-hidden" hidden></span>
-      <header class="voyager-header">
-        <button id="groups-button" class="icon-button" data-icon="sidebar" aria-label="Groups and sessions" aria-haspopup="dialog" title="Groups and sessions"></button>
-        <button id="connection-info" title="Connection status">
-          <span class="status-ring" aria-hidden="true"></span>
-          <span class="connection-label"><strong id="product">Voyager</strong><span id="status" role="status">Disconnected</span></span>
-        </button>
-        <button id="new-compact" class="icon-button" data-icon="plus" aria-label="New session" title="New session" disabled></button>
-        <button id="focus-mode" class="icon-button" data-icon="full" aria-label="Maximize terminal viewport" aria-pressed="false" title="Maximize terminal viewport"></button>
-        <button id="connection-button" class="icon-button" data-icon="bolt" aria-label="Connect" title="Connect" aria-pressed="false" hidden></button>
-        <button id="settings-button" class="icon-button" data-icon="settings" aria-label="Settings" aria-haspopup="dialog" title="Settings"></button>
-      </header>
       <div class="terminal-toolbar" data-tauri-drag-region>
         <button id="focus-session-picker" type="button" aria-haspopup="dialog" aria-controls="groups-dialog"><span id="focus-session-label">Groups and sessions</span><span data-icon="chevron"></span></button>
         <nav id="tabs" aria-label="Terminal sessions" data-tauri-drag-region></nav>
         <button id="new" class="icon-button" data-icon="plus" disabled aria-label="New session" title="New session"><span>New session</span></button>
         <button id="grid" class="icon-button" data-icon="square" aria-label="Grid" title="Switch to multi-window grid" aria-pressed="false"></button>
+        <button id="focus-mode" class="icon-button" data-icon="full" aria-label="Maximize terminal viewport" aria-pressed="false" title="Maximize terminal viewport"></button>
         <button id="grid-menu" class="icon-button" data-icon="more" aria-label="Layout options" title="Layout options" aria-haspopup="dialog" hidden></button>
       </div>
       <div class="notice" id="connection-notice" hidden>
@@ -49,14 +39,25 @@
         <div id="terminal-panes">
           <div id="grid-dividers" hidden></div>
         </div>
-        <div id="empty">
+        <div id="empty" hidden>
           <span class="welcome-icon" data-icon="terminal"></span>
           <h1 id="empty-title">Ready to connect</h1>
           <p id="empty-subtitle">Direct Local Network (LAN)</p>
-          <div id="empty-target" class="target" hidden><span data-icon="wifi"></span><span id="target-address"></span></div>
+          <div id="empty-skeleton" class="connect-skeleton" hidden aria-busy="true" aria-live="polite">
+            <span id="empty-skeleton-status" class="visually-hidden">Connecting…</span>
+            <div class="skeleton-prompt-row">
+              <span class="skeleton-bar skeleton-prompt-mark"></span>
+              <span class="skeleton-bar skeleton-prompt"></span>
+            </div>
+            <div class="skeleton-lines">
+              <span class="skeleton-bar" style="width: 48%; opacity: .88"></span>
+              <span class="skeleton-bar" style="width: 34%; opacity: .72"></span>
+              <span class="skeleton-bar" style="width: 58%; opacity: .56"></span>
+              <span class="skeleton-bar" style="width: 26%; opacity: .38"></span>
+            </div>
+          </div>
+          <div id="empty-connect-slot" hidden></div>
           <div class="welcome-actions">
-            <button id="empty-connect" class="primary" data-icon="bolt">Connect</button>
-            <button id="empty-settings" data-icon="tune">Configure</button>
             <button id="empty-new" class="primary" data-icon="plus" hidden>New session</button>
           </div>
         </div>
@@ -73,6 +74,7 @@
       <header class="dialog-heading groups-heading">
         <h2 id="groups-heading" tabindex="-1" autofocus>Groups and sessions</h2>
         <button id="phone-connection-action" class="icon-button" type="button" data-icon="wifiOff" aria-label="Connect" title="Connect" hidden></button>
+        <button id="settings-button" class="icon-button" type="button" data-icon="settings" aria-label="Settings" aria-haspopup="dialog" title="Settings" hidden></button>
         <button id="close-groups" type="button" class="icon-button" data-icon="close" data-close aria-label="Close groups"></button>
       </header>
     </dialog>
@@ -88,6 +90,7 @@
         <button id="new-group" class="icon-button" data-icon="plus" aria-label="New group" title="New group" disabled></button>
       </header>
       <div id="group-list"></div>
+      <div id="phone-connect-slot" hidden></div>
       <footer id="phone-session-list-actions" hidden>
         <button id="phone-create" type="button" class="primary" data-icon="plus" disabled>New group</button>
       </footer>
@@ -187,6 +190,7 @@
           </details>
         </div>
         <p id="connection-error" role="alert"></p>
+        <button id="inline-connect-submit" class="primary full-width" type="submit" data-icon="bolt" hidden>Connect</button>
       </form>
       <form id="settings-form" method="dialog">
         <section id="appearance-settings">
@@ -227,7 +231,6 @@
             </div>
             <label class="switch-row"><span>Command Input Bar<small>Compose &amp; send full lines</small></span><input type="checkbox" id="command-setting" aria-label="Command bar" role="switch"></label>
             <label class="switch-row"><span>HHKB Virtual Keyboard<small>Compact developer keyboard with Fn &amp; Pinyin</small></span><input type="checkbox" id="keyboard-setting" aria-label="HHKB keyboard" role="switch"></label>
-            <label id="compact-row" class="switch-row"><span>Compact Terminal Chrome</span><input type="checkbox" id="compact-setting" role="switch"></label>
           </div>
         </section>
         <footer id="settings-footer"><button type="button" data-close>Cancel</button><button class="primary">Save</button></footer>
