@@ -2,7 +2,7 @@ import {mountTerminalPane} from '../../../packages/terminal/ui/terminal-pane.js'
 import '../../../packages/terminal/ui/style.css';
 import {Frame, frame, hex, resize} from '../../../packages/terminal/transport/protocol.js';
 import {TerminalConnection, DEFAULT_RELAY, connectionUrl} from '../../../packages/terminal/transport/connection.js';
-import {mountTerminalTouch} from '../../../packages/terminal/ui/terminal-touch.js';
+import {mountTerminalTouch, shouldPage} from '../../../packages/terminal/ui/terminal-touch.js';
 import {mountKeyboard} from '../../../packages/terminal/ui/keyboard.js';
 import {mountVoyagerView} from '../../voyager/ui/mount-view.js';
 import {WireGuard} from '../../voyager/ui/wireguard.js';
@@ -188,11 +188,41 @@ function syncConnectFormPlacement() {
   setConnectionMode();
 }
 
+function isConnectingSkeleton() {
+  const isHost = host && !hostClientMode;
+  return !isHost && !connection.connected && panes.size === 0 && (root.dataset.connection === 'pending' || booting);
+}
+
+function syncTabSkeleton() {
+  const tabs = $('tabs');
+  const show = !phoneLayout && isConnectingSkeleton() && sessionIds().length === 0;
+  root.toggleAttribute('data-connecting-skeleton', show);
+  if (!show) {
+    for (const node of tabs.querySelectorAll('.skeleton-tab')) node.remove();
+    return;
+  }
+  if (tabs.querySelector('.skeleton-tab')) return;
+  tabs.replaceChildren(...[
+    {width: '112px', active: true},
+    {width: '74px', active: false},
+  ].map(({width, active}) => {
+    const tab = document.createElement('div');
+    tab.className = 'tab skeleton-tab';
+    tab.setAttribute('aria-hidden', 'true');
+    if (active) tab.setAttribute('data-active', '');
+    const bar = document.createElement('span');
+    bar.className = 'skeleton-bar skeleton-tab-title';
+    bar.style.width = width;
+    tab.append(bar);
+    return tab;
+  }));
+}
+
 function updateEmpty() {
   const connected = connection.connected;
   const pending = root.dataset.connection === 'pending';
   const isHost = host && !hostClientMode;
-  const showSkeleton = !isHost && !connected && (pending || booting);
+  const showSkeleton = isConnectingSkeleton();
   const showInlineConnect = !isHost && !phoneLayout && !connected && !pending && !booting;
   const empty = $('empty');
   empty.dataset.state = showSkeleton ? 'pending' : showInlineConnect ? 'disconnected' : 'default';
@@ -209,6 +239,7 @@ function updateEmpty() {
   $('empty-skeleton-status').textContent = lastStatus;
   $('empty-new').hidden = !isHost && !connected;
   empty.querySelector('.welcome-actions').hidden = !isHost && !connected;
+  syncTabSkeleton();
   syncConnectFormPlacement();
 }
 
@@ -295,7 +326,7 @@ function updateNavigation() {
   if (phoneLayout) $('phone-create').disabled = !connected;
   updateSessionRows(list, () => renderSessionGroups(list, {
     workspace, search: $('group-search').value, connected, pending: root.dataset.connection === 'pending' || booting,
-    nativePhone: phoneLayout, desktopWorkspace, host, active, activeGroup,
+    nativePhone: phoneLayout, desktopWorkspace, host, isHost: Boolean(host && !hostClientMode), active, activeGroup,
     expandedPhoneGroups, foldedGroups, selectGroup: chooseSession, selectSession: chooseSidebarSession,
     manage: openSessionDialog, showSidebar: () => setSidebarExpanded(true), redraw: updateNavigation,
     createSession(groupId) {
@@ -417,6 +448,10 @@ function updateTabs() {
     return;
   }
   updateSessionRows(tabs, () => {
+    if (!ids.length && isConnectingSkeleton()) {
+      syncTabSkeleton();
+      return;
+    }
     const previous = new Map(Array.from(tabs.children, tab => [tab.dataset.sessionId, tab]));
     ids.forEach((id, index) => {
       const name = titleFor(id, index);
@@ -430,6 +465,7 @@ function updateTabs() {
     });
     while (tabs.children.length > ids.length) tabs.lastElementChild.remove();
   });
+  syncTabSkeleton();
   const position = JSON.stringify([activeGroup, active, ids.indexOf(active)]);
   if (position !== selectedTabPosition) {
     selectedTabPosition = position;
@@ -582,36 +618,60 @@ function commitGrid(root, options = {}) {
   if (options.refocusDivider !== undefined) $('grid-dividers').children[options.refocusDivider]?.focus();
 }
 
+const BACK_PARALLAX = 0.28;
+const BACK_SCRIM = 0.14;
+const phoneBackEdgeWidth = nativeAndroidPhone ? 44 : 24;
+
+function translateX(element, x) {
+  element.style.transform = 'translate3d(' + x + 'px, 0, 0)';
+}
+
+function clearBackTransition(element) {
+  if (!element) return;
+  element.removeAttribute('data-terminal-preview');
+  element.removeAttribute('data-back-preview');
+  element.removeAttribute('data-back-swiping');
+  element.removeAttribute('data-back-settling');
+  element.style.removeProperty('transform');
+  element.style.removeProperty('transition');
+  element.style.removeProperty('--back-scrim');
+}
+
 function beginTerminalPage(id, {back = false} = {}) {
   terminalPage?.cancel();
-  const from = panes.get(id).element;
+  const from = back ? document.querySelector('.workspace') : panes.get(id).element;
   const group = activeGroup;
   const ids = sessionIds();
   const index = ids.indexOf(id);
   const width = from.clientWidth;
-  let preview;
+  let preview = back ? $('groups-dialog') : undefined;
   let destination;
   let offset = 0;
   let direction = 0;
   let timer;
   let settling = false;
+  let savedSearch;
 
-  function reset(element) {
-    if (!element) return;
-    element.removeAttribute('data-terminal-preview');
-    element.style.removeProperty('transform');
-    element.style.removeProperty('transition');
+  if (back && preview) {
+    savedSearch = $('group-search').value;
+    $('group-search').value = phoneSessionOrigin?.query ?? '';
+    preview.setAttribute('data-back-preview', '');
+    from.setAttribute('data-back-swiping', '');
+    updateNavigation();
+    $('group-list').scrollTop = phoneSessionOrigin?.scrollTop ?? 0;
+    translateX(preview, -width * BACK_PARALLAX);
+    preview.style.setProperty('--back-scrim', String(BACK_SCRIM));
   }
 
   function cancel() {
     clearTimeout(timer);
-    reset(from);
-    reset(preview);
+    if (back && savedSearch !== undefined) {
+      $('group-search').value = savedSearch;
+      savedSearch = undefined;
+    }
+    clearBackTransition(from);
+    clearBackTransition(preview);
     if (terminalPage === page) terminalPage = undefined;
-  }
-
-  function translate(element, x) {
-    element.style.transform = 'translate3d(' + x + 'px, 0, 0)';
   }
 
   const page = {
@@ -622,12 +682,17 @@ function beginTerminalPage(id, {back = false} = {}) {
       if (terminalPage !== page || settling) return;
       if (back) {
         offset = Math.max(0, Math.min(width, distance));
-        translate(from, offset);
+        const progress = width ? offset / width : 0;
+        translateX(from, offset);
+        if (preview) {
+          translateX(preview, -width * BACK_PARALLAX * (1 - progress));
+          preview.style.setProperty('--back-scrim', String((1 - progress) * BACK_SCRIM));
+        }
         return;
       }
       const nextDirection = Math.sign(distance);
       if (direction !== nextDirection) {
-        reset(preview);
+        clearBackTransition(preview);
         direction = nextDirection;
         destination = direction ? ids[index - direction] : undefined;
         preview = panes.get(destination)?.element;
@@ -637,22 +702,28 @@ function beginTerminalPage(id, {back = false} = {}) {
         }
       }
       offset = preview ? Math.max(-width, Math.min(width, distance)) : distance * 0.22;
-      translate(from, offset);
-      if (preview) translate(preview, offset - direction * width);
+      translateX(from, offset);
+      if (preview) translateX(preview, offset - direction * width);
     },
     finish(commit) {
       if (terminalPage !== page || settling) return;
       settling = true;
-      const target = commit && preview ? destination : undefined;
+      const target = !back && commit && preview ? destination : undefined;
       const end = back && commit ? width : target ? direction * width : 0;
       const duration = matchMedia('(prefers-reduced-motion: reduce)').matches || offset === end ? 0 : 220;
       function settle() {
-        cancel();
-        if (active !== id || activeGroup !== group) return;
-        if (back && commit) {
-          returnToPhoneGroups();
+        if (back && commit && active === id && activeGroup === group && preview) {
+          const scrollTop = $('group-list').scrollTop;
+          savedSearch = undefined;
+          if (terminalPage === page) terminalPage = undefined;
+          openDialog(preview);
+          clearBackTransition(from);
+          clearBackTransition(preview);
+          $('group-list').scrollTop = scrollTop;
           return;
         }
+        cancel();
+        if (active !== id || activeGroup !== group) return;
         const current = sessionIds();
         if (target && current[current.indexOf(id) - direction] === target) {
           select(target);
@@ -664,16 +735,132 @@ function beginTerminalPage(id, {back = false} = {}) {
       }
       // Commit the drag position before applying the release transition.
       from.getBoundingClientRect();
-      from.style.transition = 'transform ' + duration + 'ms cubic-bezier(.22,.8,.25,1)';
-      translate(from, end);
+      const transition = 'transform ' + duration + 'ms cubic-bezier(.22,.8,.25,1)';
+      from.style.transition = transition;
+      translateX(from, end);
       if (preview) {
-        preview.style.transition = from.style.transition;
-        translate(preview, end - direction * width);
+        preview.style.transition = transition;
+        if (back) {
+          preview.setAttribute('data-back-settling', '');
+          translateX(preview, commit ? 0 : -width * BACK_PARALLAX);
+          preview.style.setProperty('--back-scrim', commit ? '0' : String(BACK_SCRIM));
+        } else {
+          translateX(preview, end - direction * width);
+        }
       }
       timer = setTimeout(settle, duration);
     },
   };
   return terminalPage = page;
+}
+
+function mountDialogEdgeBack(dialog, {enabled, preview, onCommit}) {
+  let gesture;
+  let timer;
+  let settling = false;
+
+  function cleanup() {
+    clearTimeout(timer);
+    settling = false;
+    clearBackTransition(dialog);
+    clearBackTransition(gesture?.preview);
+    gesture = undefined;
+  }
+
+  function finish(commit) {
+    if (!gesture?.active || settling) {
+      gesture = undefined;
+      return;
+    }
+    settling = true;
+    const {width, offset, preview: behind} = gesture;
+    const end = commit ? width : 0;
+    const duration = matchMedia('(prefers-reduced-motion: reduce)').matches || offset === end ? 0 : 220;
+    function settle() {
+      clearTimeout(timer);
+      settling = false;
+      if (commit) onCommit();
+      cleanup();
+    }
+    if (!duration) {
+      settle();
+      return;
+    }
+    dialog.getBoundingClientRect();
+    const transition = 'transform ' + duration + 'ms cubic-bezier(.22,.8,.25,1)';
+    dialog.style.transition = transition;
+    translateX(dialog, end);
+    if (behind) {
+      behind.style.transition = transition;
+      behind.setAttribute('data-back-settling', '');
+      translateX(behind, commit ? 0 : -width * BACK_PARALLAX);
+      behind.style.setProperty('--back-scrim', commit ? '0' : String(BACK_SCRIM));
+    }
+    timer = setTimeout(settle, duration);
+  }
+
+  dialog.addEventListener('close', cleanup);
+  dialog.addEventListener('touchstart', event => {
+    if (settling || event.touches.length !== 1 || !enabled()) return;
+    const finger = event.touches[0];
+    if (finger.clientX > phoneBackEdgeWidth) return;
+    if (event.target.closest('input, select, textarea, [data-dragging], #shown-quick-actions button, #quick-actions-preview-keys')) return;
+    gesture = {
+      id: finger.identifier, x: finger.clientX, y: finger.clientY,
+      samples: [[finger.clientX, event.timeStamp]], width: dialog.clientWidth, offset: 0, active: false,
+    };
+  }, {passive: true});
+  dialog.addEventListener('touchmove', event => {
+    if (!gesture || settling) return;
+    if (event.touches.length !== 1 || !enabled()) {
+      finish(false);
+      return;
+    }
+    const finger = Array.from(event.touches).find(item => item.identifier === gesture.id);
+    if (!finger) return;
+    const dx = finger.clientX - gesture.x;
+    const dy = finger.clientY - gesture.y;
+    if (!gesture.active) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+      if (Math.abs(dx) <= Math.abs(dy) || dx <= 0) {
+        gesture = undefined;
+        return;
+      }
+      gesture.active = true;
+      gesture.preview = preview();
+      dialog.setAttribute('data-back-swiping', '');
+      if (gesture.preview) {
+        gesture.preview.setAttribute('data-back-preview', '');
+        translateX(gesture.preview, -gesture.width * BACK_PARALLAX);
+        gesture.preview.style.setProperty('--back-scrim', String(BACK_SCRIM));
+      }
+    }
+    if (event.cancelable) event.preventDefault();
+    const offset = gesture.offset = Math.max(0, Math.min(gesture.width, dx));
+    const progress = gesture.width ? offset / gesture.width : 0;
+    translateX(dialog, offset);
+    if (gesture.preview) {
+      translateX(gesture.preview, -gesture.width * BACK_PARALLAX * (1 - progress));
+      gesture.preview.style.setProperty('--back-scrim', String((1 - progress) * BACK_SCRIM));
+    }
+    gesture.samples = gesture.samples.filter(([, time]) => event.timeStamp - time <= 100);
+    gesture.samples.push([finger.clientX, event.timeStamp]);
+  }, {passive: false});
+  dialog.addEventListener('touchend', event => {
+    if (!gesture || settling) return;
+    const finger = Array.from(event.changedTouches).find(item => item.identifier === gesture.id);
+    if (!finger) return;
+    if (!gesture.active) {
+      gesture = undefined;
+      return;
+    }
+    if (event.cancelable) event.preventDefault();
+    const sample = gesture.samples.find(([, time]) => event.timeStamp - time <= 110);
+    const velocity = sample ? (finger.clientX - sample[0]) / Math.max(1, event.timeStamp - sample[1]) : 0;
+    const distance = finger.clientX - gesture.x;
+    finish(distance > 0 && shouldPage(distance, gesture.width, velocity));
+  }, {passive: false});
+  dialog.addEventListener('touchcancel', () => finish(false));
 }
 
 async function copyTerminalText(text) {
@@ -814,7 +1001,7 @@ function add(id) {
       copy: copyTerminalText,
       beginPage: () => beginTerminalPage(id),
       beginBack: phoneLayout ? () => beginTerminalPage(id, {back: true}) : undefined,
-      backEdgeWidth: nativeAndroidPhone ? 44 : 24,
+      backEdgeWidth: phoneBackEdgeWidth,
     });
   }
   if (phoneLayout) {
@@ -1228,6 +1415,19 @@ function openPhoneGroups(query = '', scrollTop = 0) {
 
 function returnToPhoneGroups() {
   openPhoneGroups(phoneSessionOrigin?.query, phoneSessionOrigin?.scrollTop);
+}
+
+if (phoneLayout) {
+  mountDialogEdgeBack($('settings-dialog'), {
+    enabled: () => $('settings-dialog').hasAttribute('open') && narrowWindow.matches && !$('quick-actions-dialog').hasAttribute('open'),
+    preview: () => $('groups-dialog').hasAttribute('open') ? $('groups-dialog') : undefined,
+    onCommit: closeSettings,
+  });
+  mountDialogEdgeBack($('quick-actions-dialog'), {
+    enabled: () => $('quick-actions-dialog').hasAttribute('open'),
+    preview: () => $('settings-dialog').hasAttribute('open') ? $('settings-dialog') : undefined,
+    onCommit: () => closeDialog($('quick-actions-dialog')),
+  });
 }
 
 if (nativeAndroidPhone) {

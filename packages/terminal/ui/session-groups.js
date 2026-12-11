@@ -4,10 +4,11 @@ import {appendSessionTitle, renderSessionTitle} from './session-label.js';
 const groupNameSegmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null;
 
 export function renderSessionGroups(list, {
-  workspace, search, connected, pending = false, nativePhone, desktopWorkspace, host, active, activeGroup,
+  workspace, search, connected, pending = false, nativePhone, desktopWorkspace, host, isHost = host, active, activeGroup,
   expandedPhoneGroups, foldedGroups, selectGroup, selectSession, manage, showSidebar, redraw, createSession,
 }) {
   const available = connected || workspace.panes.size > 0;
+  const hideGroups = !isHost && !available;
   const filter = search.trim().toLowerCase();
 
   function sessionLink(groupId, id, name) {
@@ -58,7 +59,7 @@ export function renderSessionGroups(list, {
 
   const previous = new Map(Array.from(list.children, item => [item.dataset.groupId, item]));
   const entries = [];
-  for (const group of nativePhone && !available ? [] : workspace.groups) {
+  for (const group of hideGroups ? [] : workspace.groups) {
     const ids = workspace.groupSessionIds(group);
     const matchesGroup = !filter || group.name.toLowerCase().includes(filter);
     const sessionsForGroup = ids.map((id, index) => ({id, name: workspace.titleFor(id, index)}));
@@ -147,55 +148,90 @@ export function renderSessionGroups(list, {
     entries.push(item);
   }
   if (!entries.length) {
-    if (nativePhone && !available && pending) {
-      const skeleton = document.createElement('div');
-      skeleton.className = 'groups-skeleton';
-      skeleton.setAttribute('aria-busy', 'true');
-      skeleton.setAttribute('aria-label', 'Connecting');
-      const groups = [
-        {title: '34%', sessions: ['58%', '42%']},
-        {title: '46%', sessions: []},
-        {title: '28%', sessions: []},
-        {title: '40%', sessions: []},
-      ];
-      groups.forEach((spec, index) => {
-        const group = document.createElement('div');
-        group.className = 'skeleton-group';
-        group.style.setProperty('--skeleton-index', String(index));
-        const header = document.createElement('div');
-        header.className = 'skeleton-group-row';
-        const icon = document.createElement('span');
-        icon.className = 'skeleton-bar skeleton-group-icon';
-        const title = document.createElement('span');
-        title.className = 'skeleton-bar skeleton-group-title';
-        title.style.width = spec.title;
-        const actions = document.createElement('span');
-        actions.className = 'skeleton-group-actions';
-        const dotA = document.createElement('span');
-        dotA.className = 'skeleton-bar skeleton-dot';
-        const dotB = document.createElement('span');
-        dotB.className = 'skeleton-bar skeleton-dot';
-        actions.append(dotA, dotB);
-        header.append(icon, title, actions);
-        group.append(header);
-        for (const width of spec.sessions) {
-          const row = document.createElement('div');
-          row.className = 'skeleton-session';
-          const bar = document.createElement('span');
-          bar.className = 'skeleton-bar skeleton-session-title';
-          bar.style.width = width;
-          const dot = document.createElement('span');
-          dot.className = 'skeleton-bar skeleton-dot';
-          row.append(bar, dot);
-          group.append(row);
-        }
-        skeleton.append(group);
-      });
-      entries.push(skeleton);
+    if (hideGroups && pending) {
+      const variant = nativePhone ? 'phone' : 'desktop';
+      const existing = list.querySelector(':scope > .groups-skeleton');
+      if (existing?.dataset.variant === variant) {
+        entries.push(existing);
+      } else {
+        const skeleton = document.createElement('div');
+        skeleton.className = 'groups-skeleton';
+        skeleton.dataset.variant = variant;
+        skeleton.setAttribute('aria-busy', 'true');
+        skeleton.setAttribute('aria-label', 'Connecting');
+        const groups = nativePhone
+          ? [
+            {title: '68px', sessions: []},
+            {title: '94px', sessions: []},
+            {title: '54px', sessions: []},
+            {title: '76px', sessions: []},
+          ]
+          : [
+            {title: '52px', sessions: [{width: '108px', active: true}, {width: '78px'}]},
+            {title: '68px', sessions: [{width: '74px'}]},
+            {title: '48px', sessions: [{width: '86px'}]},
+          ];
+        groups.forEach((spec, index) => {
+          const group = document.createElement('div');
+          group.className = 'group-item skeleton-group';
+          group.style.setProperty('--skeleton-index', String(index));
+          const avatar = document.createElement('span');
+          avatar.className = 'group-avatar skeleton-bar skeleton-avatar';
+          avatar.setAttribute('aria-hidden', 'true');
+          const header = document.createElement('div');
+          header.className = 'group-row skeleton-group-row';
+          const folderSlot = document.createElement('span');
+          folderSlot.className = 'skeleton-folder-slot';
+          const icon = document.createElement('span');
+          icon.className = 'skeleton-bar skeleton-group-icon';
+          folderSlot.append(icon);
+          const titleSlot = document.createElement('span');
+          titleSlot.className = 'skeleton-title-slot';
+          const title = document.createElement('span');
+          title.className = 'skeleton-bar skeleton-group-title';
+          title.style.width = spec.title;
+          titleSlot.append(title);
+          header.append(folderSlot, titleSlot);
+          if (nativePhone) {
+            const actions = document.createElement('span');
+            actions.className = 'group-meta skeleton-group-actions';
+            for (let i = 0; i < 2; i++) {
+              const slot = document.createElement('span');
+              slot.className = 'skeleton-action-slot';
+              const dot = document.createElement('span');
+              dot.className = 'skeleton-bar skeleton-action-icon';
+              slot.append(dot);
+              actions.append(slot);
+            }
+            header.append(actions);
+          }
+          group.append(avatar, header);
+          if (spec.sessions.length) {
+            const sessions = document.createElement('div');
+            sessions.className = 'group-sessions';
+            for (const entry of spec.sessions) {
+              const row = document.createElement('div');
+              row.className = 'group-session skeleton-session';
+              if (entry.active) row.setAttribute('data-active', '');
+              const slot = document.createElement('span');
+              slot.className = 'skeleton-session-slot';
+              const bar = document.createElement('span');
+              bar.className = 'skeleton-bar skeleton-session-title';
+              bar.style.width = entry.width;
+              slot.append(bar);
+              row.append(slot);
+              sessions.append(row);
+            }
+            group.append(sessions);
+          }
+          skeleton.append(group);
+        });
+        entries.push(skeleton);
+      }
     } else {
       const message = document.createElement('p');
       message.className = 'no-groups';
-      message.textContent = nativePhone && !available ? 'Sessions appear when Horizon is connected.' : 'No matching groups or sessions';
+      message.textContent = hideGroups ? 'Sessions appear when Horizon is connected.' : 'No matching groups or sessions';
       entries.push(message);
     }
   }
